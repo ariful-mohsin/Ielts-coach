@@ -18,6 +18,14 @@ Open `http://localhost:3000`. The API runs on `http://localhost:4000`.
 
 For a ready-to-explore local installation, run `npm run db:seed` after migration. It creates a content-manager account (`content@ieltscoach.local`, password `ChangeMe123!`), one small sample for each practice skill, vocabulary cards, grammar lessons, and example YouTube resources. Change this password immediately if exposed outside local development.
 
+## Timed tests and study plan
+
+- `/dashboard/mock-tests` lists full mocks and single-skill tests. `/dashboard/part-practice` lists single parts and question types.
+- Papers are original and live in `apps/api/src/services/papers`. Add a new file for a new paper; never edit a published one, because saved results are marked against it. `npm run test:regression` checks that each paper has 40 questions, valid keys and evidence quoted from its text.
+- Reading and Listening bands are estimates for complete 40-question sections only.
+- `/dashboard/study-plan` schedules exact exercises and completes a task when its test is finished. The goal check assumes about 200 study hours per band (`hoursPerBand` in `plan-insight.ts`). This is a planning assumption, not a prediction.
+- Changing the exam date, daily minutes or weak skills reschedules upcoming untouched days. Finished work and booked mocks stay.
+
 ## Free-first AI setup
 
 No paid API is required. The default `AI_PROVIDER=local` targets an Ollama-compatible local model at `http://localhost:11434`; install Ollama and run `ollama pull llama3.2` to enable text evaluation. For local speech-to-text, point `LOCAL_TRANSCRIPTION_URL` at a Whisper-compatible transcription service. Students can use every non-AI practice feature without either service.

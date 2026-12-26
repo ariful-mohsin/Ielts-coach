@@ -140,7 +140,7 @@ export function FullExam(){
   const show=(i:number)=>{setActive(i);scroller.current?.scrollTo(0,0);};
   const jump=(part:number,id:string)=>{setActive(part);setTimeout(()=>{const el=document.getElementById("q"+id);el?.scrollIntoView({block:"center"});el?.querySelector<HTMLElement>("input,select")?.focus();},30);};
   return <div className="exam-room" role="region" aria-label={name+" test"}>
-    <header><div><b>{exam.title}</b><small>{single?name:`Section ${exam.stage+1} of 4 · ${name}`}</small></div>
+    <header><div><b>{exam.title}</b><small>{exam.kind==="custom"?"":single?`${exam.minutes} minutes`:`Section ${exam.stage+1} of 4 · ${name}`}</small></div>
       <small role="status" className={message==="Not saved"?"bad":""}>{message}</small>
       <strong role="timer" className={remaining<=300?"low":""}>{clock(remaining)}</strong>
       <button className="workspace-button" disabled={busy||recording} onClick={()=>act(async()=>{if(dirty&&remaining)await persist(false);location.href="/dashboard/mock-tests";})}>Save and exit</button>
