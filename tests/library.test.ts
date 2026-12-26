@@ -1,17 +1,19 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pool } from "../apps/api/src/db/pool.js";
 import { libraryModules, youtubeId } from "../apps/api/src/services/library-catalog.js";
 import { moduleNotes, topicOf } from "../apps/api/src/services/notes/index.js";
 import { parseNotes } from "../apps/api/src/services/notes/parse.js";
+import { dictationWords, isCorrect, testWords } from "../apps/web/lib/dictation-words.js";
+after(()=>pool.end());
 const base=process.env.E2E_BASE_URL??"http://localhost:4000";
 test("all library modules have unique valid YouTube lessons and original notes",()=>{
   assert.equal(libraryModules.length,11);assert.equal(new Set(libraryModules.map(m=>m.slug)).size,11);
   for(const module of libraryModules){assert.ok(module.notes.length>=4);assert.ok(module.videos.length>=5);assert.equal(new Set(module.videos.map(v=>v.id)).size,module.videos.length);for(const video of module.videos){assert.equal(youtubeId(`https://www.youtube.com/watch?v=${video.id}`),video.id);assert.ok(video.title&&video.channel&&video.topic);}}
 });
 test("no lesson or earlier note is lost, and every lesson sits under a real note topic",()=>{
-  const counts=[28,31,34,46,26,27,22,25,22,17,16];
+  const counts=[30,38,50,66,37,39,27,28,28,20,16];
   libraryModules.forEach((module,i)=>{
     assert.ok(module.videos.length>=counts[i],`${module.slug} lost lessons`);
     assert.ok(module.notesBengali!.length>=4&&module.noteSections!.length>=3,module.slug);
@@ -60,5 +62,22 @@ test("library progress, private notes, leaderboard and typing persist with authe
     assert.equal((await call("/api/tools/typing",a,"POST",{wpm:-1,accuracy:110})).status,400);
     assert.equal((await call("/api/library/00-introduction/progress/j16s7ay3Bsw",a,"PUT",{completed:false})).status,200);
     assert.equal((await call("/api/tools/leaderboard",a,"PUT",{displayName:"Disposable QA alias",visible:false})).status,200);
-  }finally{for(const id of users)await pool.query("DELETE FROM users WHERE id=$1 AND email LIKE 'library-qa-%@example.test'",[id]);await pool.end();}
+  }finally{for(const id of users)await pool.query("DELETE FROM users WHERE id=$1 AND email LIKE 'library-qa-%@example.test'",[id]);}
+});
+test("dictation words are complete, unique and split into three levels, and results stay private",async()=>{
+  assert.equal(new Set(dictationWords.map(w=>w.word)).size,dictationWords.length);
+  for(const level of ["easy","medium","hard"])assert.ok(dictationWords.filter(w=>w.level===level).length>=40,level);
+  for(const w of dictationWords){assert.match(w.bangla,/[\u0980-\u09FF]/,w.word);assert.ok(w.meaning&&w.example.toLowerCase().includes(w.word.toLowerCase()),w.word);}
+  assert.equal(testWords().length,20);
+  const centre=dictationWords.find(w=>w.word==="centre")!;assert.ok(isCorrect(centre," Center "));assert.ok(!isCorrect(centre,"centr"));assert.ok(!isCorrect(centre,""));
+  const users:string[]=[];
+  const call=(cookie:string,body?:unknown)=>fetch(`${base}/api/tools/dictation`,{method:body?"POST":"GET",headers:{"Content-Type":"application/json",...(cookie?{Cookie:cookie}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  async function account(){const r=await fetch(`${base}/api/auth/register`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:"Dictation QA",email:`dictation-${randomUUID()}@example.test`,password:randomUUID()})});users.push((await r.json() as {user:{id:string}}).user.id);return r.headers.get("set-cookie")!.split(";")[0];}
+  try{
+    assert.equal((await call("")).status,401);const a=await account(),b=await account();
+    assert.equal((await call(a,{mode:"test",level:"mixed",score:17,total:20})).status,201);
+    assert.equal((await call(a,{mode:"test",level:"mixed",score:21,total:20})).status,400);
+    const mine=await (await call(a)).json() as {results:{score:number}[]},theirs=await (await call(b)).json() as {results:unknown[]};
+    assert.deepEqual(mine.results.map(r=>r.score),[17]);assert.equal(theirs.results.length,0);
+  }finally{await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])",[users]);}
 });

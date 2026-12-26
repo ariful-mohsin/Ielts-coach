@@ -3,6 +3,7 @@ import "./landing.css";
 import "./workspace.css";
 import "./library.css";
 import "./library-course.css";
+import "./dictation.css";
 import "./features.css";
 import "./exam.css";
 import "./coach.css";

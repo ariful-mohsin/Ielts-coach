@@ -1,3 +1,4 @@
+import { addedVideos } from "./library-added.js";
 // Video lengths in seconds, read from YouTube's own player on 2026-12-27.
 const recorded=`
   j16s7ay3Bsw 1135 Lcp8h9AT-Jg 507 6IqMXqIEtMw 672 AOv0aKMhT40 149 9CRnpLpTkUM 97 DiDPp2_M_2c 676 NftpSfEQiy4 525 OZ97hEciW2c 739
@@ -37,6 +38,7 @@ const recorded=`
 `.trim().split(/\s+/);
 export const videoSeconds=new Map<string,number>();
 for(let i=0;i<recorded.length;i+=2)videoSeconds.set(recorded[i],Number(recorded[i+1]));
+for(const added of addedVideos)videoSeconds.set(added.id,added.seconds);
 
 // The owners of these videos do not let other sites play them, so they open on YouTube.
 export const opensOnYouTube=new Set(`nBKUqyC6EMA AtHpk1VzXf8 ruMQr6Ol3Rc OVIWWWkxUOA cK1gbJtjPe0 2OypFum-kyg ELGrKUR0EH4 MLGkwjWXbN4 Wjb5H277dGo Eo8y8ygcgcI QjdPaYn-f40 lY2tOPWfP30 S8tDPE_uwqg fuXxanTQZsw LnkA5W-xyFM 5W5CcOe-DD8 9IpaMYNdZVQ _C6qUGSOT88 zulGFgwpRRk IL8Besi4khQ WdffnpY8wAo W8xSgQOdxZc DCqBV8y85Kc I7VFahPC5Fs kvRMM4rUYbQ`.split(" "));

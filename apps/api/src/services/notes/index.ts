@@ -10,6 +10,7 @@ import strategy from "./08-test-strategy.js";
 import afterTheTest from "./09-after-the-test.js";
 import mockTests from "./10-mock-tests.js";
 import { parseNotes, type NoteTopic } from "./parse.js";
+import { addedVideos } from "../library-added.js";
 import { videoTopics } from "./video-topics.js";
 
 type ModuleNotes = { level: "Beginner" | "Intermediate"; subtitle: string; topics: NoteTopic[] };
@@ -33,5 +34,6 @@ export const moduleNotes: Record<string, ModuleNotes> = {
 /** The note topic of a video, such as "1.5", or an empty string when it has none. */
 export function topicOf(slug: string, videoId: string): string {
   const entry = Object.entries(videoTopics[slug] ?? {}).find(([, ids]) => ids.split(" ").includes(videoId));
-  return entry ? `${Number(slug.slice(0, 2))}.${entry[0]}` : "";
+  if (entry) return `${Number(slug.slice(0, 2))}.${entry[0]}`;
+  return addedVideos.find(added => added.id === videoId && Number(added.topic.split(".")[0]) === Number(slug.slice(0, 2)))?.topic ?? "";
 }
