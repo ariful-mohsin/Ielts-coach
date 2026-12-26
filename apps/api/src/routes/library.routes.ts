@@ -4,6 +4,8 @@ import { pool } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import type { AuthenticatedRequest } from "../types.js";
 import { libraryModules, youtubeId } from "../services/library-catalog.js";
+import { opensOnYouTube, videoSeconds } from "../services/library-durations.js";
+import { moduleNotes, topicOf } from "../services/notes/index.js";
 const router = Router();
 router.use(requireAuth);
 async function catalog() {
@@ -14,11 +16,20 @@ async function catalog() {
       const id = youtubeId(resource.youtube_url);
       if (id && module.slug.endsWith(`-${resource.skill.toLowerCase()}`) && !videos.some(v => v.id === id)) videos.push({ id, title: resource.title, channel: "Community resource · see YouTube for creator", topic: resource.topic });
     }
-    return { ...module, videos };
+    const { level, subtitle, topics } = moduleNotes[module.slug];
+    return {
+      ...module, level, subtitle, topicCount: topics.length,
+      videos: videos.map(v => ({ ...v, number: topicOf(module.slug, v.id), seconds: videoSeconds.get(v.id) ?? null, onYouTube: opensOnYouTube.has(v.id) }))
+    };
   });
 }
 router.get("/", async (req: AuthenticatedRequest, res, next) => {
   try { const [modules, progress, notes] = await Promise.all([catalog(), pool.query('SELECT module_slug AS "moduleSlug",video_id AS "videoId",completed FROM library_progress WHERE user_id=$1',[req.user!.id]),pool.query('SELECT module_slug AS "moduleSlug",note FROM library_notes WHERE user_id=$1',[req.user!.id])]); res.json({ modules, progress: progress.rows, notes: notes.rows }); } catch (e) { next(e); }
+});
+router.get("/:module/topics", (req, res) => {
+  const notes = Object.hasOwn(moduleNotes, req.params.module) ? moduleNotes[req.params.module] : undefined;
+  if (!notes) return res.status(404).json({ message: "Module not found" });
+  res.json({ topics: notes.topics });
 });
 router.put("/:module/progress/:video", async (req: AuthenticatedRequest, res, next) => {
   try { const { completed } = z.object({ completed: z.boolean() }).parse(req.body); const module = (await catalog()).find(m => m.slug === req.params.module);

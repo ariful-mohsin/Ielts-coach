@@ -1,5 +1,6 @@
 import { additionalVideos, lessonTopic } from "./library-video-index.js";
 import { creators } from "./library-creators.js";
+import { addedVideos } from "./library-added.js";
 import { englishLibrary } from "./library-english.js";
 import { detailedNotes,type NoteSection } from "./library-notes.js";
 export type LibraryVideo = { id: string; title: string; channel: string; topic: string };
@@ -35,4 +36,5 @@ for (const module of libraryModules) {
     if(!module.videos.some(v=>v.id===id))module.videos.push(video(id,title,"See creator on YouTube",lessonTopic(module.slug,title)));
   }
   for(const lesson of module.videos)lesson.channel=creators.get(lesson.id)??"See creator on YouTube";
+  for(const added of addedVideos)if(Number(added.topic.split(".")[0])===Number(module.slug.slice(0,2)))module.videos.push(video(added.id,added.title,added.channel,lessonTopic(module.slug,added.title)));
 }

@@ -2,25 +2,31 @@ import { Router } from "express";
 import { pool } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import type { AuthenticatedRequest } from "../types.js";
+import {summarise} from "../services/mock-paper.js";
+import {planInsight} from "../services/plan-insight.js";
 import { studyDate } from "../services/daily-plan.js";
 const router=Router();
 router.get("/progress",requireAuth,async(req:AuthenticatedRequest,res,next)=>{
   try{
     const id=req.user!.id;
-    const [profile,w,s,weak,plan,reading,listening,writingAttempts,speakingAttempts]=await Promise.all([
+    const [profile,w,s,weak,plan,reading,listening,writingAttempts,speakingAttempts,mocks]=await Promise.all([
       pool.query('SELECT target_band AS "targetBand",exam_date AS "examDate" FROM profiles WHERE user_id=$1',[id]),
       pool.query("SELECT overall_band AS band,e.created_at AS date FROM writing_evaluations e JOIN writing_attempts a ON a.id=e.attempt_id WHERE a.user_id=$1 ORDER BY e.created_at",[id]),
       pool.query("SELECT overall_band AS band,e.created_at AS date FROM speaking_evaluations e JOIN speaking_attempts a ON a.id=e.attempt_id WHERE a.user_id=$1 ORDER BY e.created_at",[id]),
       pool.query('SELECT label,occurrence_count AS count FROM student_weaknesses WHERE user_id=$1 ORDER BY occurrence_count DESC LIMIT 5',[id]),
-      pool.query('SELECT task_description AS "taskDescription" FROM study_plans WHERE user_id=$1 AND status=\'pending\' AND date>=$2 ORDER BY date,priority LIMIT 3',[id,studyDate()]),
+      pool.query('SELECT COALESCE(task_title,task_description) AS "taskDescription" FROM study_plans WHERE user_id=$1 AND status=\'pending\' AND date>=$2 ORDER BY date,priority LIMIT 3',[id,studyDate()]),
       pool.query('SELECT a.id,t.title,a.raw_score AS "rawScore",a.total_points AS "totalPoints",a.submitted_at AS "submittedAt" FROM reading_attempts a JOIN reading_tests t ON t.id=a.test_id WHERE a.user_id=$1 AND a.status=\'submitted\' ORDER BY a.submitted_at DESC LIMIT 30',[id]),
       pool.query('SELECT a.id,t.title,a.raw_score AS "rawScore",a.total_points AS "totalPoints",a.submitted_at AS "submittedAt" FROM listening_attempts a JOIN listening_tests t ON t.id=a.test_id WHERE a.user_id=$1 AND a.status=\'submitted\' ORDER BY a.submitted_at DESC LIMIT 30',[id]),
-      pool.query('SELECT a.id,t.title,a.response_text AS "responseText",a.word_count AS "wordCount",a.submitted_at AS "submittedAt" FROM writing_attempts a JOIN writing_tasks t ON t.id=a.task_id WHERE a.user_id=$1 ORDER BY a.submitted_at DESC LIMIT 30',[id]),
-      pool.query('SELECT a.id,q.prompt,a.transcript,a.audio_url AS "audioUrl",a.duration_seconds AS "durationSeconds",a.submitted_at AS "submittedAt" FROM speaking_attempts a LEFT JOIN speaking_questions q ON q.id=a.question_id WHERE a.user_id=$1 ORDER BY a.submitted_at DESC LIMIT 30',[id])
+      pool.query('SELECT a.id,(SELECT overall_band FROM writing_evaluations WHERE attempt_id=a.id) AS band,t.title,a.response_text AS "responseText",a.word_count AS "wordCount",a.submitted_at AS "submittedAt" FROM writing_attempts a JOIN writing_tasks t ON t.id=a.task_id WHERE a.user_id=$1 ORDER BY a.submitted_at DESC LIMIT 30',[id]),
+      pool.query('SELECT a.id,(SELECT overall_band FROM speaking_evaluations WHERE attempt_id=a.id) AS band,q.prompt,a.transcript,a.audio_url AS "audioUrl",a.duration_seconds AS "durationSeconds",a.submitted_at AS "submittedAt" FROM speaking_attempts a LEFT JOIN speaking_questions q ON q.id=a.question_id WHERE a.user_id=$1 ORDER BY a.submitted_at DESC LIMIT 30',[id])
+      ,pool.query('SELECT id,edition,module,kind,options,stage,responses,completed_at AS "completedAt" FROM full_mocks WHERE user_id=$1 AND stage=4 ORDER BY completed_at DESC',[id])
     ]);
-    const skills={writing:w.rows.at(-1)?.band??null,speaking:s.rows.at(-1)?.band??null};
-    const values=Object.values(skills).filter(x=>x!==null).map(Number);
-    res.json({generatedAt:new Date().toISOString(),prediction:values.length?Math.round(values.reduce((a,b)=>a+b,0)/values.length*2)/2:null,profile:profile.rows[0],skills,improvement:{writing:w.rows,speaking:s.rows},weaknesses:weak.rows,recommendedNextSteps:plan.rows,practice:{reading:reading.rows,listening:listening.rows,writing:writingAttempts.rows,speaking:speakingAttempts.rows}});
+    const tests=mocks.rows.map(({responses,options,stage,...row})=>({...row,...summarise({...row,responses,options,stage})}));
+    // Same evidence as the study plan. An overall band needs a result in all four skills.
+    const insight=await planInsight(id);
+    const skills=Object.fromEntries(insight.skills.map(x=>[x.skill,x.latest?.band??null]));
+    const prediction=insight.skills.every(x=>x.latest)?insight.estimate:null;
+    res.json({mocks:tests,generatedAt:new Date().toISOString(),prediction,profile:profile.rows[0],skills,improvement:{writing:w.rows,speaking:s.rows},weaknesses:weak.rows,recommendedNextSteps:plan.rows,practice:{reading:reading.rows,listening:listening.rows,writing:writingAttempts.rows,speaking:speakingAttempts.rows}});
   }catch(e){next(e);}
 });
 export default router;

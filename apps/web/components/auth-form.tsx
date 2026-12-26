@@ -15,7 +15,7 @@ export function AuthForm({ onAuthenticated, initialMode = "register", onBack }: 
     e.preventDefault(); setError("");
     if (register && form.password !== confirm) { setError("Passwords do not match. Please try again."); return; }
     setBusy(true);
-    try { const result = await api<{ user: User }>(`/api/auth/${register ? "register" : "login"}`, { method: "POST", body: JSON.stringify(register ? form : { email: form.email, password: form.password }) }); if (register) window.location.assign("/onboarding"); else onAuthenticated(result.user); }
+    try { const result = await api<{ user: User }>(`/api/auth/${register ? "register" : "login"}`, { method: "POST", body: JSON.stringify(register ? {...form,invite:new URLSearchParams(location.search).get("invite")} : { email: form.email, password: form.password }) }); if (register) window.location.assign("/onboarding"); else onAuthenticated(result.user); }
     catch (e) { setError(e instanceof Error ? e.message : "Please try again"); }
     finally { setBusy(false); }
   };

@@ -12,7 +12,7 @@
 
 ## Free local AI
 
-Set `AI_PROVIDER=local`, run Ollama, and pull `llama3.2`. Configure `LOCAL_AI_BASE_URL` if it is not localhost. Speech transcription is optional: run a Whisper-compatible service and supply `LOCAL_TRANSCRIPTION_URL`. The rest of the platform does not require either service.
+Set `AI_PROVIDER` and that service's key, as described in the README. For a local model, run Ollama and set `AI_PROVIDER=local`.
 
 ## Files and data
 
@@ -41,5 +41,5 @@ The repository includes `render.yaml` for this configuration. For manual setup:
 - Do not run the development database seed against production: it creates example staff accounts.
 
 Free hosting sleeps when inactive and has usage quotas. Local uploaded audio is not durable on Render Free.
-AI feedback requires a separately configured AI provider; a laptop's localhost Ollama service is not reachable from Render.
+AI feedback uses Gemini by default. Paste `GEMINI_API_KEY` into the Render form when it asks. Free plans allow a limited number of requests a day; learners then see a "try again later" message and their text stays saved.
 No paid AI key or paid hosting plan is included in this setup.
