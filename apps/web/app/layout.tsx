@@ -2,6 +2,7 @@ import "./globals.css";
 import "./landing.css";
 import "./workspace.css";
 import "./library.css";
+import "./library-course.css";
 import "./features.css";
 import "./exam.css";
 import "./coach.css";

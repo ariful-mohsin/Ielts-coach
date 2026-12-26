@@ -32,6 +32,9 @@ export function Icon({ name }: { name: string }) {
     menu: <path d="M4 6h16M4 12h16M4 18h16"/>,
     moon: <path d="M21 13A9 9 0 0111 3a9 9 0 1010 10z"/>,
     close: <path d="M6 6l12 12M18 6L6 18"/>,
+    play: <><circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/></>,
+    note: <><path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h5"/></>,
+    search: <><circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/></>,
   };
   return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name] ?? paths.book}</svg>;
 }

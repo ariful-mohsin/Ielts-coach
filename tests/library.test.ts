@@ -3,10 +3,32 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { pool } from "../apps/api/src/db/pool.js";
 import { libraryModules, youtubeId } from "../apps/api/src/services/library-catalog.js";
+import { moduleNotes, topicOf } from "../apps/api/src/services/notes/index.js";
+import { parseNotes } from "../apps/api/src/services/notes/parse.js";
 const base=process.env.E2E_BASE_URL??"http://localhost:4000";
 test("all library modules have unique valid YouTube lessons and original notes",()=>{
   assert.equal(libraryModules.length,11);assert.equal(new Set(libraryModules.map(m=>m.slug)).size,11);
   for(const module of libraryModules){assert.ok(module.notes.length>=4);assert.ok(module.videos.length>=5);assert.equal(new Set(module.videos.map(v=>v.id)).size,module.videos.length);for(const video of module.videos){assert.equal(youtubeId(`https://www.youtube.com/watch?v=${video.id}`),video.id);assert.ok(video.title&&video.channel&&video.topic);}}
+});
+test("no lesson or earlier note is lost, and every lesson sits under a real note topic",()=>{
+  const counts=[28,31,34,46,26,27,22,25,22,17,16];
+  libraryModules.forEach((module,i)=>{
+    assert.ok(module.videos.length>=counts[i],`${module.slug} lost lessons`);
+    assert.ok(module.notesBengali!.length>=4&&module.noteSections!.length>=3,module.slug);
+    const numbers=moduleNotes[module.slug].topics.map(t=>t.number);
+    for(const video of module.videos)assert.ok(numbers.includes(topicOf(module.slug,video.id)),`${module.slug} ${video.id} has no topic`);
+  });
+});
+test("every note topic has both languages, mistakes, practice with matching answers and a key point",()=>{
+  const topics=Object.values(moduleNotes).flatMap(m=>m.topics);assert.equal(topics.length,103);
+  for(const topic of topics){
+    const items=(type:string)=>topic.blocks.flatMap(b=>b.type===type&&"items" in b?b.items:[]);
+    assert.ok(items("mistakes").length>0,topic.title.en);assert.ok(items("questions").length>0,topic.title.en);
+    assert.equal(items("questions").length,items("answers").length,topic.title.en);
+    assert.equal(topic.blocks.at(-1)!.type,"key",topic.title.en);
+    for(const block of topic.blocks)if(block.type==="text"||block.type==="key"){assert.match(block.text.bn,/[\u0980-\u09FF]/,block.text.en);assert.doesNotMatch(block.text.en,/[\u0980-\u09FF]/);}
+  }
+  assert.throws(()=>parseNotes("= One || এক\n| a | b\n| c",1,"Beginner"),/cells/);
 });
 test("YouTube parser rejects misleading domains and unsupported URLs",()=>{
   assert.equal(youtubeId("https://youtu.be/j16s7ay3Bsw?t=20"),"j16s7ay3Bsw");assert.equal(youtubeId("https://www.youtube-nocookie.com/embed/j16s7ay3Bsw"),"j16s7ay3Bsw");
@@ -19,6 +41,8 @@ test("library progress, private notes, leaderboard and typing persist with authe
   try{
     assert.equal((await call("/api/library")).status,401);
     const a=await account(),b=await account();const initial=await (await call("/api/library",a)).json() as {modules:typeof libraryModules;progress:unknown[];notes:unknown[]};assert.equal(initial.modules.length,11);assert.equal(initial.progress.length,0);
+    const topics=await (await call("/api/library/01-listening/topics",a)).json() as {topics:{number:string}[]};assert.equal(topics.topics.length,12);assert.equal(topics.topics[0].number,"1.1");
+    assert.equal((await call("/api/library/toString/topics",a)).status,404);assert.equal((await call("/api/library/01-listening/topics")).status,401);
     assert.equal((await call("/api/library/00-introduction/progress/j16s7ay3Bsw",a,"PUT",{completed:true})).status,200);
     assert.equal((await call("/api/library/00-introduction/progress/j16s7ay3Bsw",a,"PUT",{completed:true})).status,200);
     const after=await (await call("/api/library",a)).json() as {progress:{completed:boolean}[]};assert.equal(after.progress.length,1);assert.equal(after.progress[0].completed,true);
