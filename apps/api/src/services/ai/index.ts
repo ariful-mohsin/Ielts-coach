@@ -38,10 +38,10 @@ export async function askAi<S extends z.ZodType,T=z.infer<S>>(options:{system:st
   }
 }
 /** Runs one AI request within the learner's daily allowance. A request that fails is not counted. */
-export async function withAllowance<T>(user:string,kind:"writing"|"tutor",work:()=>Promise<T>):Promise<T>{
-  const limit=kind==="writing"?config.dailyWritingChecks:config.dailyTutorMessages;
+export async function withAllowance<T>(user:string,kind:"writing"|"speaking"|"tutor",work:()=>Promise<T>):Promise<T>{
+  const limit=kind==="tutor"?config.dailyTutorMessages:config.dailyWritingChecks;
   const saved=await pool.query("INSERT INTO ai_usage(user_id,kind) SELECT $1,$2 WHERE (SELECT COUNT(*) FROM ai_usage WHERE user_id=$1 AND kind=$2 AND created_at>now()-interval '1 day')<$3 RETURNING id",[user,kind,limit]);
-  if(!saved.rowCount)throw new AiError(`You have used today’s ${limit} ${kind==="writing"?"writing checks":"tutor messages"}. Please come back tomorrow.`,false);
+  if(!saved.rowCount)throw new AiError(`You have used today’s ${limit} ${kind==="tutor"?"tutor messages":kind+" checks"}. Please come back tomorrow.`,false);
   try{return await work();}
   catch(error){await pool.query("DELETE FROM ai_usage WHERE id=$1",[saved.rows[0].id]);throw error;}
 }

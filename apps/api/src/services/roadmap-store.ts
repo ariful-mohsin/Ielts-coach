@@ -4,21 +4,32 @@ import {learnerRecord} from "./learner-record.js";
 import {planBasis,planChange,type PlanBasis} from "./next-steps.js";
 import {buildRoadmapDay,roadmapDates} from "./roadmap.js";
 export const roadmapTaskSelect=`id,TO_CHAR(date,'YYYY-MM-DD') AS date,task_type AS "taskType",task_description AS "taskDescription",duration,status,priority,task_title AS title,resource_path AS href,task_reason AS reason,phase`;
-export async function generateRoadmap(userId:string, preferences?:{weekdays:number[];hour:number}, replan=false){
-  const record=await learnerRecord(userId),basis=planBasis(record);
+export type Goal={currentLevel:number;targetBand:number;examDate:string;dailyStudyMinutes:number;weakSkills:string[]};
+/** Saves an optional new goal or schedule and rebuilds upcoming days in one step, so the plan always matches the profile. */
+export async function generateRoadmap(userId:string, preferences?:{weekdays:number[];hour:number}, replan=false, goal?:Goal){
+  if(goal)await pool.query("INSERT INTO profiles(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",[userId]);
+  const record=await learnerRecord(userId);
+  // The new goal is saved below, so the plan has to be chosen from it and not from the old profile.
+  if(goal)record.profile={...record.profile,current:goal.currentLevel,target:goal.targetBand,weakSkills:goal.weakSkills};
+  const basis=planBasis(record);
   const client=await pool.connect();
   try{
     await client.query("BEGIN");
+    if(goal){
+      const {rows:[old]}=await client.query("SELECT daily_study_minutes=$2 AND exam_date=$3::date AND weak_skills=$4::jsonb AS same FROM profiles WHERE user_id=$1 FOR UPDATE",[userId,goal.dailyStudyMinutes,goal.examDate,JSON.stringify(goal.weakSkills)]);
+      replan=!old.same;
+      await client.query("UPDATE profiles SET current_level=$1,target_band=$2,exam_date=$3,daily_study_minutes=$4,weak_skills=$5,onboarding_completed=TRUE WHERE user_id=$6",[goal.currentLevel,goal.targetBand,goal.examDate,goal.dailyStudyMinutes,JSON.stringify(goal.weakSkills),userId]);
+    }
     const {rows:[profile]}=await client.query(`SELECT study_weekdays AS weekdays,daily_study_minutes AS minutes,weak_skills AS "weakSkills",TO_CHAR(exam_date,'YYYY-MM-DD') AS "examDate",onboarding_completed AS complete,TO_CHAR(roadmap_started_on,'YYYY-MM-DD') AS start FROM profiles WHERE user_id=$1 FOR UPDATE`,[userId]);
     if(!profile?.complete||!profile.minutes||!profile.examDate)throw new Error("Complete your learning profile before building a roadmap.");
     const today=studyDate(),dates=roadmapDates(today,profile.examDate);
     if(preferences){
       await client.query("UPDATE profiles SET study_weekdays=$2,study_hour=$3 WHERE user_id=$1",[userId,preferences.weekdays,preferences.hour]);
       profile.weekdays=preferences.weekdays;
-      await client.query("DELETE FROM study_plans WHERE user_id=$1 AND date>$2 AND status='pending' AND phase IN ('Foundation','Skill practice','Review & readiness') AND NOT (EXTRACT(DOW FROM date)::int=ANY($3::smallint[]))",[userId,today,preferences.weekdays]);
+      await client.query("DELETE FROM study_plans s WHERE user_id=$1 AND date>$2 AND status='pending' AND phase IN ('Foundation','Skill practice','Review & readiness') AND NOT (EXTRACT(DOW FROM date)::int=ANY($3::smallint[])) AND NOT EXISTS(SELECT 1 FROM full_mocks m WHERE m.plan_id=s.id)",[userId,today,preferences.weekdays]);
     }
     // A changed goal reschedules upcoming days nobody has worked on. Finished, skipped, started and booked activities stay.
-    if(replan)await client.query(`DELETE FROM study_plans s WHERE user_id=$1 AND date>$2 AND status='pending' AND phase IN ('Foundation','Skill practice','Review & readiness')
+    if(replan)await client.query(`DELETE FROM study_plans s WHERE user_id=$1 AND date>$2 AND status='pending' AND task_type<>'full_mock' AND (phase IS NULL OR phase IN ('Foundation','Skill practice','Review & readiness'))
       AND NOT EXISTS(SELECT 1 FROM study_plans o WHERE o.user_id=$1 AND o.date=s.date AND o.status<>'pending') AND NOT EXISTS(SELECT 1 FROM full_mocks m WHERE m.plan_id=s.id)`,[userId,today]);
     const existing=await client.query(`SELECT DISTINCT TO_CHAR(date,'YYYY-MM-DD') AS date FROM study_plans WHERE user_id=$1 AND date>=$2 AND date<$3`,[userId,today,profile.examDate]);
     const present=new Set(existing.rows.map(r=>r.date));

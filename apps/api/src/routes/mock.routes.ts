@@ -1,7 +1,7 @@
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {AiError,transcribe} from "../services/ai/index.js";
+import {transcribe,withAllowance} from "../services/ai/index.js";
 import {checkSpeaking} from "../services/writing-check.js";
 import {adaptPlan} from "../services/roadmap-store.js";
 import { Router, raw } from "express";
@@ -85,10 +85,11 @@ router.put("/:id",async(req:AuthenticatedRequest,res,next)=>{
   try {
     const data=z.object({stage:z.number().int().min(0).max(3),version:z.number().int().nonnegative(),advance:z.boolean(),answers:z.record(z.string().max(20000)).refine(x=>Object.keys(x).length<=40)}).parse(req.body);
     await client.query("BEGIN");
-    const {rows:[row]}=await client.query("SELECT *,now() >= deadline AS expired FROM full_mocks WHERE id=$1 AND user_id=$2 FOR UPDATE",[id.parse(req.params.id),req.user!.id]);
+    const {rows:[row]}=await client.query("SELECT *,now() >= deadline+interval '15 seconds' AS expired FROM full_mocks WHERE id=$1 AND user_id=$2 FOR UPDATE",[id.parse(req.params.id),req.user!.id]);
     if(!row||row.stage!==data.stage||row.version!==data.version){
       await client.query("ROLLBACK");res.status(row?409:404).json({message:row?"This attempt changed. Reload to use its latest saved state.":"Mock not found"});return;
     }
+    // The 15 seconds let the last answers arrive when the timer ends. The page itself locks at the deadline.
     if(row.expired&&!data.advance){await client.query("ROLLBACK");res.status(409).json({message:"Time expired. Continue with your last saved answers."});return;}
     const responses=row.responses;
     responses[row.stage]=row.expired?(responses[row.stage]??{}):data.answers;
@@ -114,6 +115,9 @@ router.put("/:id/recordings/:part",raw({type:"audio/*",limit:"25mb"}),async(req:
       SELECT id,$3,$4,$5 FROM full_mocks WHERE id=$1 AND user_id=$2 AND stage=3 AND deadline>now() FOR UPDATE
       ON CONFLICT(mock_id,part) DO UPDATE SET mime=excluded.mime,audio=excluded.audio`,[id.parse(req.params.id),req.user!.id,part,mime,req.body]);
     if(!saved.rowCount){res.status(409).json({message:"This speaking section is closed."});return;}
+    // Recordings live in the database, so each learner keeps the newest 60 MB. Tests still open are never touched.
+    await pool.query(`DELETE FROM mock_recordings r USING (SELECT mock_id,part,m.stage,SUM(octet_length(audio)) OVER (ORDER BY m.updated_at DESC,mock_id,part) AS total
+      FROM mock_recordings JOIN full_mocks m ON m.id=mock_id WHERE m.user_id=$1) old WHERE r.mock_id=old.mock_id AND r.part=old.part AND old.stage=4 AND old.total>60*1024*1024`,[req.user!.id]);
     res.sendStatus(204);
   } catch(e){next(e);}
 });
@@ -140,11 +144,13 @@ router.post("/:id/feedback",async(req:AuthenticatedRequest,res,next)=>{
     if(!recording.rowCount){res.status(400).json({message:"No recording to evaluate."});return;}
     temp=await mkdtemp(join(tmpdir(),"coach-recording-"));
     const file=join(temp,"response."+recording.rows[0].mime.split("/")[1]);await writeFile(file,recording.rows[0].audio);
-    const transcript=await transcribe(file);
-    const result={...await checkSpeaking({question:group.text,part:group.title,transcript}),transcript};
+    const result=await withAllowance(req.user!.id,"speaking",async()=>{
+      const transcript=await transcribe(file);
+      return {...await checkSpeaking({question:group.text,part:group.title,transcript}),transcript};
+    });
     await pool.query("INSERT INTO mock_feedback(mock_id,skill,part,result) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",[...args,JSON.stringify(result)]);
     res.json({saved:true});
     adaptPlan(req.user!.id).catch(error=>console.error("Plan update failed",error));
-  }catch(e){if(e instanceof AiError||e instanceof z.ZodError)next(e);else{console.error(e);res.status(503).json({message:"Feedback is not available right now. Your recording is saved. Please try again later."});}}finally{if(temp)await rm(temp,{recursive:true,force:true});}
+  }catch(e){next(e);}finally{if(temp)await rm(temp,{recursive:true,force:true});}
 });
 export default router;

@@ -141,7 +141,7 @@ blocks:[{type:"tfng",instruction:"Do the following statements agree with the inf
 {q:"The bakery received free bicycles in return for its help.",key:"NOT GIVEN",ev:"a local bakery let the volunteers have the warm air from its ovens"},
 {q:"The safety card is used by businesses as well as by the library.",key:"TRUE",ev:"it is now used by commercial repair shops as well"},
 {q:"More than half of the factory workers later bought a bicycle.",key:"TRUE",ev:"Twenty-six of them went on to buy a bicycle of their own."},
-{q:"The university study showed that the children became healthier.",key:"FALSE",ev:"the study did not look at health"}]},
+{q:"The university study measured changes in the children's health.",key:"FALSE",ev:"the study did not look at health"}]},
 {type:"gap",instruction:"Complete the notes. Choose ONE WORD ONLY from the passage for each answer.",questions:[
 {q:"Duarte's job before she retired: ____",key:"engineer",ev:"a retired engineer named Ines Duarte"},
 {q:"First records were kept in a ____",key:"notebook",ev:"She kept the records in a school notebook."},

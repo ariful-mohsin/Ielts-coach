@@ -123,7 +123,7 @@ export function FullExam(){
     };
     const pending=queue.current.then(run);queue.current=pending.catch(()=>{});return pending;
   },[exam?.id,exam?.stage,open]);
-  useEffect(()=>{if(!dirty||busy||!remaining)return;const timer=setTimeout(()=>persist(false).then(()=>setError("")).catch(e=>{setMessage("Not saved");setError(problem(e));}),450);return()=>clearTimeout(timer);},[answers,dirty,busy,persist,remaining===0]);
+  useEffect(()=>{if(!dirty||busy)return;const timer=setTimeout(()=>persist(false).then(()=>setError("")).catch(e=>{setMessage("Not saved");setError(problem(e));}),remaining?450:0);return()=>clearTimeout(timer);},[answers,dirty,busy,persist,remaining===0]);
   useEffect(()=>{if(!dirty&&!recording)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue="";};window.addEventListener("beforeunload",warn);return()=>window.removeEventListener("beforeunload",warn);},[dirty,recording]);
   const act=async(f:()=>Promise<void>)=>{setBusy(true);setError("");try{await f();}catch(e){setError(problem(e));}finally{setBusy(false);}};
   const edit=(key:string,value:string)=>{latest.current={...latest.current,[key]:value};setAnswers(latest.current);setDirty(true);setMessage("Saving…");};
@@ -146,7 +146,7 @@ export function FullExam(){
       <button className="workspace-button" disabled={busy||recording} onClick={()=>act(async()=>{if(dirty&&remaining)await persist(false);location.href="/dashboard/mock-tests";})}>Save and exit</button>
       <button className="workspace-primary-button" disabled={busy||recording} onClick={()=>setConfirm(true)}>{single||exam.stage===3?"Finish":"Submit section"}</button></header>
     {error&&<p role="alert" className="feature-notice error">{error} <button className="underline" onClick={()=>location.reload()}>Reload saved answers</button></p>}
-    {!remaining&&<div className="exam-over" role="status"><p><b>Time is up.</b> The answers saved before the deadline will be used.</p><button className="workspace-primary-button" disabled={busy} onClick={()=>act(()=>persist(true))}>{single||exam.stage===3?"See results":"Go to "+skills[exam.stage+1]}</button></div>}
+    {!remaining&&<div className="exam-over" role="status"><p><b>Time is up.</b> The answers you gave before the deadline will be used.</p><button className="workspace-primary-button" disabled={busy} onClick={()=>act(()=>persist(true))}>{single||exam.stage===3?"See results":"Go to "+skills[exam.stage+1]}</button></div>}
     {group&&<div className={"exam-body"+(exam.stage===1||exam.stage===2?" split":"")} ref={scroller}>
       {exam.stage===1&&<article className="exam-passage" tabIndex={0} key={"p"+active}><h2>{group.title}</h2>{group.text.split("\n\n").map((p,i)=><p key={i}>{p}</p>)}</article>}
       {exam.stage===2&&<article className="exam-passage" key={"w"+active}><h2>{partName(2,active+offset)}</h2><p>{group.text}</p>{group.visual&&<TaskVisual visual={group.visual}/>}</article>}
