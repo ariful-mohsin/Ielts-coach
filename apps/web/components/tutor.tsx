@@ -4,6 +4,8 @@ import {api} from "../lib/api";
 import {problem} from "../lib/exam";
 import {AiNotice,Change,type AiStatus} from "./writing-checker";
 type Exchange={question:string;answer:string;details:{links?:{title:string;href:string}[]}};
+/** The tutor writes **bold** in Markdown. */
+const bold=(line:string)=>line.split(/\*\*(.+?)\*\*/).map((part,i)=>i%2?<strong key={i}>{part}</strong>:part);
 const starters=["What should I do next, and why?","Explain my most common mistakes","How do I tell False from Not Given?","Give me a five-minute exercise"];
 export function TutorChat({compact=false}:{compact?:boolean}){
   const [turns,setTurns]=useState<Exchange[]>([]),[ai,setAi]=useState<AiStatus|null>(null),[text,setText]=useState(""),[asking,setAsking]=useState(""),[error,setError]=useState("");
@@ -17,7 +19,7 @@ export function TutorChat({compact=false}:{compact?:boolean}){
     catch(e){setError(problem(e));setText(question);}finally{setAsking("");}
   };
   return <div className={compact?"tutor compact":"tutor"}><div className="tutor-turns" aria-live="polite">{!turns.length&&!asking&&<p>Ask about IELTS, your plan or your results. The tutor can see your saved results on this site. English and Bengali both work.</p>}
-    {turns.map((t,i)=><article key={i}><p className="mine">{t.question}</p><div className="reply">{t.answer.split(/\n+/).map((line,j)=><p key={j}>{line.replace(/^[-*] /,"• ")}</p>)}{t.details?.links?.map(l=><a key={l.href} href={l.href}>{l.title} →</a>)}</div></article>)}
+    {turns.map((t,i)=><article key={i}><p className="mine">{t.question}</p><div className="reply">{t.answer.split(/\n+/).map((line,j)=><p key={j}>{bold(line.replace(/^#+ /,"").replace(/^[-*] /,"• "))}</p>)}{t.details?.links?.map(l=><a key={l.href} href={l.href}>{l.title} →</a>)}</div></article>)}
     {asking&&<article><p className="mine">{asking}</p><p className="reply" role="status">Thinking…</p></article>}<div ref={end}/></div>
     {error&&<p role="alert" className="feature-notice error">{error}</p>}
     {ai?.ready&&!asking&&<div className="tool-suggestions">{(turns.length?starters.slice(0,2):starters).map(s=><button type="button" key={s} onClick={()=>ask(s)}>{s}</button>)}</div>}

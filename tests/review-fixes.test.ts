@@ -22,7 +22,7 @@ test("answers sent as the timer ends count, later ones do not",{skip:!enabled},a
 test("booking the same mock day twice keeps one booking",{skip:!enabled},async()=>{
   const date=new Date(Date.now()+20*864e5).toISOString().slice(0,10);
   for(let i=0;i<2;i++)assert.equal((await call("/api/coach/plan/mock","POST",{date})).status,200);
-  assert.equal((await db!.query("SELECT 1 FROM study_plans WHERE user_id=$1 AND task_type='full_mock'",[user])).rowCount,1);
+  assert.equal((await db!.query("SELECT 1 FROM study_plans WHERE user_id=$1 AND task_type='full_mock' AND date=$2",[user,date])).rowCount,1);
 });
 test("changing study days keeps a task whose test is open",{skip:!enabled},async()=>{
   const {rows:[task]}=await db!.query("SELECT id,EXTRACT(DOW FROM date)::int AS dow FROM study_plans WHERE user_id=$1 AND date>CURRENT_DATE+2 AND task_type='reading' AND resource_path LIKE '/dashboard/full-exam%' LIMIT 1",[user]);

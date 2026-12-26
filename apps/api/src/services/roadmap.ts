@@ -1,10 +1,12 @@
 import {buildDailyPlan} from "./daily-plan.js";
+import {phaseAt,mockDays,type Phase} from "./plan-lengths.js";
 import {papers,sectionMinutes,stages} from "./mock-paper.js";
 import {exercises,type PlanBasis} from "./next-steps.js";
 import {libraryModules} from "./library-catalog.js";
 export const addDays=(date:string,days:number)=>new Date(Date.parse(date+"T12:00:00Z")+days*86400000).toISOString().slice(0,10);
+const roadmapLength=(from:string,to:string)=>Math.round((Date.parse(to+"T12:00:00Z")-Date.parse(from+"T12:00:00Z"))/86400000);
 export function roadmapDates(today:string,examDate:string){
-  const days=Math.round((Date.parse(examDate+"T12:00:00Z")-Date.parse(today+"T12:00:00Z"))/86400000);
+  const days=roadmapLength(today,examDate);
   if(!Number.isFinite(days)||days<1||days>365)throw new Error("Choose an exam date within the next 365 days to build your roadmap.");
   return Array.from({length:days},(_,i)=>addDays(today,i));
 }
@@ -37,11 +39,16 @@ export function splitDay(minutes:number,focus:string,index:number){
   if(support)day.push({type:focus==="vocabulary"||(focus!=="grammar"&&index%2)?"grammar":"vocabulary",duration:support});
   return day;
 }
-export function buildRoadmapDay(minutes:number,weakSkills:string[],index:number,totalDays:number,scores:Record<string,number>={},basis?:PlanBasis,done?:Set<string>){
+type DayOptions={phase?:Phase;short?:boolean};
+/** One study day. `index` counts study days, so rest days never remove a skill from the rotation. */
+export function buildRoadmapDay(minutes:number,weakSkills:string[],index:number,totalDays:number,scores:Record<string,number>={},basis?:PlanBasis,done?:Set<string>,options:DayOptions={}){
   const ranked=basis?.skill??buildDailyPlan(minutes,weakSkills,scores)[0].type;
-  const cycle=[ranked,"grammar","reading","listening","speaking","vocabulary","writing"];
+  // A plan of about two weeks has no time for whole days of grammar or vocabulary. They stay as the short daily activity.
+  // Longer plans give grammar and vocabulary one main day each every two weeks.
+  const week=Math.floor(index/7);
+  const cycle=options.short?[ranked,...practiceSkills.filter(s=>s!==ranked)]:[ranked,week%2?"vocabulary":"grammar","reading","listening","speaking",week%2?"reading":"listening","writing"];
   const focus=cycle[index%cycle.length];
-  const phase=index/Math.max(1,totalDays)>=.8?"Review & readiness":index/Math.max(1,totalDays)>=.35?"Skill practice":"Foundation";
+  const phase=options.phase??phaseAt(index,totalDays);
   return splitDay(minutes,focus,index).map(({type:skill,duration},i)=>{
     const mod=libraryModules.find(m=>m.slug===modules[skill]);
     const lesson=mod?.videos[(Math.floor(index/7)+i)%(mod?.videos.length??1)];
@@ -58,5 +65,32 @@ export function buildRoadmapDay(minutes:number,weakSkills:string[],index:number,
     const description=learn?"Watch the selected lesson, read the module notes, and write three takeaways in your personal notes.":review?"Open your saved attempts, explain the mistakes, and choose one exercise to retry. If you have no saved attempt yet, start a short practice session.":(guides[skill]??"Review your study notes and practise the skill.")+(habit&&skill==="writing"?` Before you finish, check for one thing: ${habit.label[0].toLowerCase()+habit.label.slice(1)}.`:"");
     const reason=targeted&&!learn&&!review?`You got ${weak.right} of your last ${weak.total} ${weak.typeName} answers right, so this session practises only that.`:i===0?skill===ranked&&basis?`${basis.why}, so it gets an extra session each week.`:`${phase}: ${skill} is today's focus. Your priority skill (${ranked}) receives an extra weekly session.`:practiceSkills.includes(skill)?"A second exam skill each day keeps all four moving towards your target.":"A short supporting activity reinforces vocabulary and accurate English alongside your main skill.";
     return {type:skill,duration,priority:i+1,title,href,description:description+` (Session ${i+1})`,phase,reason};
+  });
+}
+const letter=(s:string)=>s[0].toUpperCase()+s.slice(1);
+const checkOrder=["reading","listening","writing","speaking"];
+/** Every activity from the first day of a plan to the day before the exam. The same input always gives the same days. */
+export function buildPlan(input:{start:string;exam:string;weekdays:number[];minutes:number;weakSkills:string[];basis?:PlanBasis;done?:Set<string>}){
+  const total=roadmapLength(input.start,input.exam),studies=(day:number)=>input.weekdays.includes(new Date(addDays(input.start,day)+"T12:00:00Z").getUTCDay());
+  const mocks=new Map(mockDays(total,studies).map((day,i)=>[day,i])),days=Array.from({length:total},(_,i)=>i).filter(studies);
+  // Papers the learner has already finished come last.
+  const fresh=(p:{id:string})=>[0,1,2,3].every(s=>input.done?.has([p.id,s,"all",""].join()))?1:0,order=[...papers.slice(1),papers[0]].sort((a,b)=>fresh(a)-fresh(b));
+  let review=false,checked=0;
+  return days.flatMap((day,index)=>{
+    const date=addDays(input.start,day),phase=phaseAt(day,total),mock=mocks.get(day);
+    if(mock!==undefined){
+      const paper=order[mock%order.length],again=mock>=order.length;review=true;
+      return [{date,type:"full_mock",duration:175,priority:1,phase,title:`Full mock ${mock+1}: ${paper.title}${again?" (second attempt)":""}`,href:`/dashboard/full-exam?mode=full&paper=${paper.id}`,description:`Do all four sections in one sitting, without pausing. (Mock ${mock+1})`,
+        reason:again?"You will have seen this paper before, so use it to train timing. Your score may look higher than it would on a new paper.":"A full mock takes longer than a normal study day. It shows how your skills hold up over a complete exam."}];
+    }
+    const week=Math.floor(day/28);
+    if(total>=50&&week>checked&&(phase==="Foundation"||phase==="Skill practice")){
+      checked=week;
+      const skill=checkOrder[(week-1)%checkOrder.length],stage=stages.findIndex(s=>s.toLowerCase()===skill),paper=order[(week-1)%order.length],duration=sectionMinutes(stage,{edition:paper.id,module:"academic",kind:"skill",options:{skill:stage}});
+      return [{date,type:skill,duration,priority:1,phase,title:`Progress check ${week}: ${letter(skill)}, full section`,href:`/dashboard/full-exam?mode=skill&paper=${paper.id}&skill=${stage}`,description:`Take the whole section under exam time. (Check ${week})`,reason:"A full section every four weeks gives a band estimate, and your plan follows the result."}];
+    }
+    const tasks=buildRoadmapDay(input.minutes,input.weakSkills,index,days.length,{},input.basis,input.done,{phase,short:total<=21}).map(t=>({...t,date}));
+    if(review){review=false;tasks[0]={...tasks[0],title:"Review your full mock",href:"/dashboard/my-reports",description:"Open the mock you finished, read the explanation for every wrong answer, and write down the two mistakes that cost you most. (Session 1)",reason:"The review is where a mock helps you improve, so it gets its own study day."};}
+    return tasks;
   });
 }

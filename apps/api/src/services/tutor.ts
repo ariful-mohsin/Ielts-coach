@@ -38,7 +38,7 @@ async function pageContext(user:string,page:string){
 const answerSchema=z.object({answer:z.string().describe("The reply, in short paragraphs. Plain text, with lines starting with - for a list."),activities:z.array(z.string()).describe("Up to three ids from the activity list that help with this answer. Empty when none fit.")});
 const system=`You are the tutor inside IELTS Coach, a practice site. You help one learner prepare for IELTS.
 
-You get a JSON record of the learner: goal, latest bands, accuracy by question type, repeated writing mistakes, today's tasks, and the page they are on. Use it whenever it is relevant, and name the numbers you rely on. When the record has nothing on a point, say so. Never guess or invent a result. Bands on this site are practice estimates, not official scores.
+You get a JSON record of the learner: goal, latest bands, accuracy by question type, repeated writing mistakes, today's tasks, and the page they are on. Use it whenever it is relevant, and name the numbers you rely on. When the record has nothing on a point, say so in plain words, such as "you have no speaking result yet". Never mention the record, its field names, or words like null. Never guess or invent a result. Bands on this site are practice estimates, not official scores.
 
 - Answer the question first. Keep most answers under 150 words.
 - Teach the method, with one short example of your own. If the learner is reviewing a mistake, explain why the correct answer is right from the evidence.

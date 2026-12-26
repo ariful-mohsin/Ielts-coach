@@ -4,6 +4,7 @@ import {addDays,assignedPart} from "./roadmap.js";
 import {overallBand} from "./bands.js";
 import {learnerRecord,skillNames as skills} from "./learner-record.js";
 import {nextSteps} from "./next-steps.js";
+import {nearestLength,phaseDays,phaseText,planLengths} from "./plan-lengths.js";
 export {overallBand};
 /** Planning assumption shown to the learner: study hours needed to move up one full band. Progress varies a lot. */
 export const hoursPerBand=200;
@@ -25,10 +26,11 @@ export function goalCheck(input:{current:number;target:number;today:string;examD
 }
 export async function planInsight(user:string){
   const today=studyDate();
-  const [record,active,late,{rows:[adapted]}]=await Promise.all([learnerRecord(user),
+  const [record,active,late,{rows:[adapted]},mocks]=await Promise.all([learnerRecord(user),
     pool.query(`SELECT MAX(d)::text AS last FROM (SELECT study_date AS d FROM library_activity WHERE user_id=$1 UNION ALL SELECT date FROM study_plans WHERE user_id=$1 AND status='completed' AND date<=$2::date UNION ALL SELECT (updated_at AT TIME ZONE 'Asia/Dhaka')::date FROM full_mocks WHERE user_id=$1) x`,[user,today]),
     pool.query(`SELECT COUNT(*)::int AS missed FROM study_plans WHERE user_id=$1 AND status='pending' AND date<$2::date AND date>=$2::date-30`,[user,today]),
-    pool.query("SELECT plan_change AS change FROM profiles WHERE user_id=$1",[user])]);
+    pool.query("SELECT plan_change AS change FROM profiles WHERE user_id=$1",[user]),
+    pool.query("SELECT date::text FROM study_plans WHERE user_id=$1 AND task_type='full_mock' AND status='pending' AND date>=$2::date ORDER BY date",[user,today])]);
   const {profile:p,evidence}=record;
   const current=skills.map(s=>({skill:s,latest:evidence[s].at(-1)??null}));
   const measured=current.filter(c=>c.latest),complete=measured.length===4;
@@ -38,11 +40,14 @@ export async function planInsight(user:string){
   // Overall points exist only from the day every skill has a result.
   const dates=[...new Set(skills.flatMap(s=>evidence[s].map(e=>e.date)))].sort();
   const measuredPoints=dates.flatMap(date=>{const upTo=skills.map(s=>evidence[s].filter(e=>e.date<=date).at(-1));return upTo.every(Boolean)?[{date,band:overallBand(upTo.map(e=>e!.band))}]:[];});
-  const began=p?.start??p?.joined??today,total=p?.exam?days(began,p.exam):0;
-  const mocksBegin=total>0?addDays(began,Math.ceil(total*.8)):null;
+  const began=p?.start??p?.joined??today;
+  const plan=p?.planStart&&p.exam&&p.exam>p.planStart?(()=>{const total=days(p.planStart,p.exam),{label,about}=nearestLength(total);return {label,about,total,from:p.planStart as string,
+    phases:phaseDays(total).map(x=>({name:x.name,text:phaseText[x.name],from:addDays(p.planStart,x.from),to:addDays(p.planStart,x.to)}))};})():null;
+  const gain=goal?goal.available/hoursPerBand:0;
+  const skillPaths=current.map(c=>{const now=c.latest?.band??start;return {...c,now,byExam:now===null||!goal?null:Math.max(now,Math.min(9,half(now+gain))),history:evidence[c.skill].map(({date,band})=>({date,band}))};});
   const last=active.rows[0].last as string|null;
-  return {today,daysAway:last?Math.max(0,days(last,today)-1):0,missed:late.rows[0].missed,skills:current,start,estimate,estimateSource:complete?"your latest result in each skill":"the level you entered",
-    target:p?.target??null,examDate:p?.exam??null,began,mocksBegin:mocksBegin&&mocksBegin<=today?today:mocksBegin,points:measuredPoints,goal,steps:nextSteps(record),change:adapted?.change??null,hoursPerBand};
+  return {today,daysAway:last?Math.max(0,days(last,today)-1):0,missed:late.rows[0].missed,skills:skillPaths,plan,lengths:planLengths.map(({phases,...l})=>l),start,estimate,estimateSource:complete?"your latest result in each skill":"the level you entered",
+    target:p?.target??null,examDate:p?.exam??null,began,mocks:mocks.rows.map(r=>r.date),mocksBegin:mocks.rows[0]?.date??null,points:measuredPoints,goal,steps:nextSteps(record),change:adapted?.change??null,hoursPerBand};
 }
 /** Keeps the most important work for about half of the usual time and sets the rest aside. Undo stays available per task. */
 export async function lightenToday(user:string){
