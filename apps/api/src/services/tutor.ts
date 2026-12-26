@@ -14,7 +14,7 @@ const pages:Record<string,Activity&{about:string}>={
   parts:{title:"Part practice",href:"/dashboard/part-practice",about:"one part or one question type"},
   speaking:{title:"Speaking studio",href:"/dashboard/ai-calling",about:"speaking conversation"},
   vocabulary:{title:"Vocabulary",href:"/dashboard/vocabulary",about:"word cards with review dates"},
-  grammar:{title:"Grammar",href:"/dashboard/grammar",about:"short grammar quiz"},
+  grammar:{title:"Grammar",href:"/dashboard/grammar",about:"52 short grammar lessons in English and Bangla with practice questions"},
   library:{title:"Free Content Library",href:"/dashboard/content-library",about:"free video lessons"},
   reports:{title:"My reports",href:"/dashboard/my-reports",about:"saved results"},
 };

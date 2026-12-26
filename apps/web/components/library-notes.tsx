@@ -38,12 +38,16 @@ function NoteBlock({ block, language, headed }: { block: Block; language: Langua
   return <>{!(block.type === "steps" && headed) && <h4>{label}</h4>}<ol>{items}</ol></>;
 }
 
+export function NoteBlocks({ blocks, language }: { blocks: Block[]; language: Language }) {
+  return <>{blocks.map((block, i) => <Fragment key={i}><NoteBlock block={block} language={language} headed={blocks[i - 1]?.type === "heading"}/></Fragment>)}</>;
+}
+
 export function TopicNotes({ topics, language }: { topics: Topic[]; language: Language }) {
   return <>{topics.map(topic => (
     <article className="note-topic" id={topicId(topic.number)} key={topic.number} lang={language}>
       <h3><span>{topic.number}</span> {topic.title.en}{language === "bn" && topic.title.bn !== topic.title.en && <small>{topic.title.bn}</small>}</h3>
       <p className="note-level">Level: {topic.level}</p>
-      {topic.blocks.map((block, i) => <Fragment key={i}><NoteBlock block={block} language={language} headed={topic.blocks[i - 1]?.type === "heading"}/></Fragment>)}
+      <NoteBlocks blocks={topic.blocks} language={language}/>
     </article>
   ))}</>;
 }
