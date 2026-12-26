@@ -21,7 +21,9 @@ router.post("/register", async (req, res, next) => {
     if (exists.rowCount) return res.status(409).json({ message: "An account with this email already exists" });
     const passwordHash = await bcrypt.hash(data.password, 12);
     const result = await pool.query("INSERT INTO users(name,email,password_hash) VALUES($1,$2,$3) RETURNING id,name,email,role", [data.name, email, passwordHash]);
-    const user = result.rows[0] as AuthUser; await pool.query("INSERT INTO profiles(user_id) VALUES($1)", [user.id]); issue(res, user);
+    const user = result.rows[0] as AuthUser;
+    const invite=z.string().uuid().safeParse(req.body.invite);
+    if(invite.success)await pool.query("INSERT INTO invite_signups(user_id,referrer) SELECT $1,user_id FROM learner_invites WHERE code=$2 AND user_id<>$1 ON CONFLICT DO NOTHING",[user.id,invite.data]); await pool.query("INSERT INTO profiles(user_id) VALUES($1)", [user.id]); issue(res, user);
     return res.status(201).json({ user: publicUser(user) });
   } catch (e) { if (e instanceof z.ZodError) return res.status(400).json({ message: e.issues[0].message }); next(e); }
 });
