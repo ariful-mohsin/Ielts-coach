@@ -2,11 +2,11 @@ import {pool} from "../db/pool.js";
 import {studyDate} from "./daily-plan.js";
 import {buildRoadmapDay,roadmapDates} from "./roadmap.js";
 export const roadmapTaskSelect=`id,TO_CHAR(date,'YYYY-MM-DD') AS date,task_type AS "taskType",task_description AS "taskDescription",duration,status,priority,task_title AS title,resource_path AS href,task_reason AS reason,phase`;
-export async function generateRoadmap(userId:string, preferences?:{weekdays:number[];hour:number}){
+export async function generateRoadmap(userId:string, preferences?:{weekdays:number[];hour:number}, replan=false){
   const client=await pool.connect();
   try{
     await client.query("BEGIN");
-    const {rows:[profile]}=await client.query(`SELECT study_weekdays AS weekdays,daily_study_minutes AS minutes,weak_skills AS "weakSkills",TO_CHAR(exam_date,'YYYY-MM-DD') AS "examDate",onboarding_completed AS complete FROM profiles WHERE user_id=$1 FOR UPDATE`,[userId]);
+    const {rows:[profile]}=await client.query(`SELECT study_weekdays AS weekdays,daily_study_minutes AS minutes,weak_skills AS "weakSkills",TO_CHAR(exam_date,'YYYY-MM-DD') AS "examDate",onboarding_completed AS complete,TO_CHAR(roadmap_started_on,'YYYY-MM-DD') AS start FROM profiles WHERE user_id=$1 FOR UPDATE`,[userId]);
     if(!profile?.complete||!profile.minutes||!profile.examDate)throw new Error("Complete your learning profile before building a roadmap.");
     const today=studyDate(),dates=roadmapDates(today,profile.examDate);
     if(preferences){
@@ -14,13 +14,17 @@ export async function generateRoadmap(userId:string, preferences?:{weekdays:numb
       profile.weekdays=preferences.weekdays;
       await client.query("DELETE FROM study_plans WHERE user_id=$1 AND date>$2 AND status='pending' AND phase IN ('Foundation','Skill practice','Review & readiness') AND NOT (EXTRACT(DOW FROM date)::int=ANY($3::smallint[]))",[userId,today,preferences.weekdays]);
     }
+    // A changed goal reschedules upcoming days nobody has worked on. Finished, skipped, started and booked activities stay.
+    if(replan)await client.query(`DELETE FROM study_plans s WHERE user_id=$1 AND date>$2 AND status='pending' AND phase IN ('Foundation','Skill practice','Review & readiness')
+      AND NOT EXISTS(SELECT 1 FROM study_plans o WHERE o.user_id=$1 AND o.date=s.date AND o.status<>'pending') AND NOT EXISTS(SELECT 1 FROM full_mocks m WHERE m.plan_id=s.id)`,[userId,today]);
     const existing=await client.query(`SELECT DISTINCT TO_CHAR(date,'YYYY-MM-DD') AS date FROM study_plans WHERE user_id=$1 AND date>=$2 AND date<$3`,[userId,today,profile.examDate]);
     const present=new Set(existing.rows.map(r=>r.date));
     const results=await client.query("SELECT 'writing' skill,AVG(overall_band) score FROM writing_evaluations e JOIN writing_attempts a ON a.id=e.attempt_id WHERE a.user_id=$1 UNION ALL SELECT 'speaking',AVG(overall_band) FROM speaking_evaluations e JOIN speaking_attempts a ON a.id=e.attempt_id WHERE a.user_id=$1",[userId]);
     const scores=Object.fromEntries(results.rows.filter(r=>r.score!==null).map(r=>[r.skill,Number(r.score)]));
-    const tasks=dates.flatMap((date,index)=>present.has(date)||!profile.weekdays.includes(new Date(date+"T12:00:00Z").getUTCDay())?[]:buildRoadmapDay(Number(profile.minutes),profile.weakSkills??[],index,dates.length,scores).map(task=>({...task,date})));
+    // Count from the first day, so an update later on does not restart the foundation phase.
+    const elapsed=profile.start&&profile.start<today?Math.round((Date.parse(today)-Date.parse(profile.start))/86400000):0;
+    const tasks=dates.flatMap((date,i)=>present.has(date)||!profile.weekdays.includes(new Date(date+"T12:00:00Z").getUTCDay())?[]:buildRoadmapDay(Number(profile.minutes),profile.weakSkills??[],elapsed+i,elapsed+dates.length,scores).map(task=>({...task,date})));
     if(tasks.length)await client.query(`INSERT INTO study_plans(user_id,date,task_type,task_description,duration,priority,task_title,resource_path,task_reason,phase) SELECT $1,x.date::date,x.type,x.description,x.duration,x.priority,x.title,x.href,x.reason,x.phase FROM jsonb_to_recordset($2::jsonb) AS x(date text,type text,description text,duration smallint,priority smallint,title text,href text,reason text,phase text)`,[userId,JSON.stringify(tasks)]);
-    // Never erase existing activities or completion when regenerating or changing goals.
     await client.query("UPDATE profiles SET roadmap_started_on=COALESCE(roadmap_started_on,(SELECT MIN(date) FROM study_plans WHERE user_id=$1 AND date<=$2::date),$2::date),roadmap_ends_on=$3::date-1 WHERE user_id=$1",[userId,today,profile.examDate]);
     await client.query("COMMIT");
     return {addedTasks:tasks.length,days:dates.length,endDate:dates.at(-1),preservedDays:present.size};

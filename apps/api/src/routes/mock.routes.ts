@@ -7,42 +7,51 @@ import { z } from "zod";
 import { pool } from "../db/pool.js";
 import { requireAuth } from "../middleware/auth.js";
 import type { AuthenticatedRequest } from "../types.js";
-import { groupsFor, mark, minutes, stages, sectionMinutes } from "../services/mock-paper.js";
+import { catalog, describe, estimatedBand, groupsFor, kinds, mark, minutes, paperById, sectionMinutes, singleSection, stages, summarise, typeNames, vocabularyFor } from "../services/mock-paper.js";
 
 const router = Router();
 router.use(requireAuth);
 const id = z.string().uuid();
 const moduleType = z.enum(["academic","general"]);
-const fields = 'id,plan_id AS "planId",module,kind,options,stage,deadline,version,completed_at AS "completedAt",updated_at AS "updatedAt"';
+const fields = 'id,edition,plan_id AS "planId",module,kind,options,stage,deadline,version,completed_at AS "completedAt",updated_at AS "updatedAt"';
 router.get("/", async(req:AuthenticatedRequest,res,next)=>{
   try {
-    const result = await pool.query('SELECT '+fields+' FROM full_mocks WHERE user_id=$1 ORDER BY updated_at DESC',[req.user!.id]);
-    res.json({attempts:result.rows,minutes,stages});
+    const result = await pool.query('SELECT '+fields+',responses FROM full_mocks WHERE user_id=$1 ORDER BY updated_at DESC',[req.user!.id]);
+    res.json({attempts:result.rows.map(({responses,...row})=>({...row,...(row.stage===4?summarise({...row,responses}):{title:describe(row)})})),minutes,stages});
   } catch(e){next(e);}
 });
+router.get("/catalog",(_req,res)=>{res.json({papers:catalog,minutes,stages,typeNames});});
 router.post("/",async(req:AuthenticatedRequest,res,next)=>{
   try {
-    const data=z.object({id,module:moduleType,kind:z.enum(["full","diagnostic","part","custom"]).default("full"),skill:z.number().int().min(0).max(3).default(0),part:z.number().int().min(0).max(3).default(0),prompt:z.string().trim().max(4000).default(""),planId:id.nullable().optional()}).parse(req.body);
-    const stage=["part","custom"].includes(data.kind)?data.skill:0;
-    if(data.kind==="custom"&&(stage<2||data.prompt.length<10)||data.kind==="part"&&data.part>=groupsFor(stage,data.module).length){res.status(400).json({message:"Choose a valid part or supply a prompt of at least ten characters."});return;}
+    const body=z.object({id,module:moduleType,paper:z.string().max(40).default("town-1"),kind:z.enum(kinds).default("full"),skill:z.number().int().min(0).max(3).default(0),part:z.number().int().min(0).max(3).default(0),type:z.string().max(20).optional(),prompt:z.string().trim().max(4000).default(""),planId:id.nullable().optional()});
+    let data=body.parse(req.body);
     const user=req.user!.id;
     const client=await pool.connect();
     try {
       await client.query("BEGIN");
       if(data.planId){
-        const task=await client.query("SELECT id FROM study_plans WHERE id=$1 AND user_id=$2 AND resource_path='/dashboard/full-exam' FOR UPDATE",[data.planId,user]);
-        if(!task.rowCount||data.kind!=="full"){
+        const task=await client.query("SELECT resource_path AS path FROM study_plans WHERE id=$1 AND user_id=$2 AND split_part(resource_path,'?',1)='/dashboard/full-exam' FOR UPDATE",[data.planId,user]);
+        // The saved task decides what is practised, so finishing it can complete the task.
+        const assigned=new URL(task.rows[0]?.path??"/","https://coach.local").searchParams;
+        if(!task.rowCount||data.kind!==(assigned.get("mode")??"full")){
           await client.query("ROLLBACK");
-          res.status(400).json({message:"This task requires a scheduled full exam."});return;
+          res.status(400).json({message:"This attempt does not match the scheduled activity."});return;
         }
+        if(assigned.has("mode"))data=body.parse({...data,paper:assigned.get("paper")??data.paper,skill:Number(assigned.get("skill")??0),part:Number(assigned.get("part")??0),type:assigned.get("type")??undefined});
         const linked=await client.query("SELECT id FROM full_mocks WHERE plan_id=$1 AND user_id=$2 ORDER BY (stage=4) DESC,updated_at DESC LIMIT 1",[data.planId,user]);
         if(linked.rowCount){
           await client.query("COMMIT");res.json(linked.rows[0]);return;
         }
       }
-      const saved=await client.query(`INSERT INTO full_mocks(id,user_id,module,deadline,plan_id,stage,kind,options)
-        VALUES($1,$2,$3,now()+$4*interval '1 minute',$5,$6,$7,$8)
-        ON CONFLICT(id) DO NOTHING RETURNING id`,[data.id,user,data.module,sectionMinutes(stage,data.kind),data.planId??null,stage,data.kind,JSON.stringify({part:data.part,prompt:data.prompt,skill:stage})]);
+      const stage=singleSection(data.kind)?data.skill:0;
+      const options={skill:stage,...(data.kind==="part"&&{part:data.part,type:data.type}),...(data.kind==="custom"&&{prompt:data.prompt})};
+      const exam={edition:data.paper,module:data.module,kind:data.kind,options};
+      if(!paperById(data.paper)||(data.kind==="custom"&&(stage<2||data.prompt.length<10))||!groupsFor(stage,exam).length){
+        await client.query("ROLLBACK");res.status(400).json({message:"Choose a valid test and part, or supply a prompt of at least ten characters."});return;
+      }
+      const saved=await client.query(`INSERT INTO full_mocks(id,user_id,module,deadline,plan_id,stage,kind,options,edition)
+        VALUES($1,$2,$3,now()+$4*interval '1 minute',$5,$6,$7,$8,$9)
+        ON CONFLICT(id) DO NOTHING RETURNING id`,[data.id,user,data.module,sectionMinutes(stage,exam),data.planId??null,stage,data.kind,JSON.stringify(options),data.paper]);
       if(!saved.rowCount && !(await client.query("SELECT 1 FROM full_mocks WHERE id=$1 AND user_id=$2",[data.id,user])).rowCount){
         await client.query("ROLLBACK");res.status(409).json({message:"Choose a new attempt."});return;
       }
@@ -57,9 +66,15 @@ router.get("/:id",async(req:AuthenticatedRequest,res,next)=>{
     const files=await pool.query("SELECT part FROM mock_recordings WHERE mock_id=$1 ORDER BY part",[row.id]);
     const feedback=await pool.query("SELECT skill,part,result FROM mock_feedback WHERE mock_id=$1 ORDER BY skill,part",[row.id]);
     const {responses,...summary}=row;
-    res.json({...summary,feedback:feedback.rows,recordings:files.rows.map(r=>r.part),groups:row.stage<4?groupsFor(row.stage,row.module,row.kind,row.options):[],
-      answers:responses[row.stage]??{},review:row.stage===4?[responses[0]?mark(0,responses[0],row.kind,row.options):[],responses[1]?mark(1,responses[1],row.kind,row.options):[]]:undefined,
-      writing:row.stage===4&&responses[2]?groupsFor(2,row.module,row.kind,row.options).map((g,i)=>({prompt:g.text,answer:responses[2]?.[i]??""})):undefined});
+    const done=row.stage===4;
+    const review=done?[0,1].map(s=>responses[s]?mark(s,responses[s],row):[]):undefined;
+    res.json({...summary,title:describe(row),minutes:done?0:sectionMinutes(row.stage,row),feedback:feedback.rows,recordings:files.rows.map(r=>r.part),
+      groups:done?[]:groupsFor(row.stage,row),answers:responses[row.stage]??{},review,
+      bands:review?.map((items,s)=>estimatedBand(s,items.filter(i=>i.correct).length,items.length)),
+      sources:done?[0,1].map(s=>responses[s]?groupsFor(s,row).map(g=>({title:g.title,text:g.text})):[]):undefined,
+      vocabulary:done?[0,1].flatMap(s=>responses[s]?vocabularyFor(s,row):[]):undefined,
+      writing:done&&responses[2]?groupsFor(2,row).map((g,i)=>({prompt:g.text,visual:g.visual,answer:responses[2]?.[i]??""})):undefined,
+      speaking:done&&files.rowCount?groupsFor(3,row).map(g=>({title:g.title,text:g.text})):undefined});
   } catch(e){next(e);}
 });
 router.put("/:id",async(req:AuthenticatedRequest,res,next)=>{
@@ -74,11 +89,11 @@ router.put("/:id",async(req:AuthenticatedRequest,res,next)=>{
     if(row.expired&&!data.advance){await client.query("ROLLBACK");res.status(409).json({message:"Time expired. Continue with your last saved answers."});return;}
     const responses=row.responses;
     responses[row.stage]=row.expired?(responses[row.stage]??{}):data.answers;
-    const stage=data.advance&&["part","custom"].includes(row.kind)?4:row.stage+Number(data.advance);
+    const stage=data.advance&&singleSection(row.kind)?4:row.stage+Number(data.advance);
     const updated=await client.query(`UPDATE full_mocks SET responses=$2,stage=$3,
       deadline=CASE WHEN $4 THEN now()+$5*interval '1 minute' ELSE deadline END,
       completed_at=CASE WHEN $3::smallint=4 THEN now() ELSE NULL END,updated_at=now(),version=version+1
-      WHERE id=$1 RETURNING version`,[row.id,JSON.stringify(responses),stage,data.advance,sectionMinutes(stage,row.kind)??0]);
+      WHERE id=$1 RETURNING version`,[row.id,JSON.stringify(responses),stage,data.advance,stage<4?sectionMinutes(stage,row):0]);
     if(data.advance)await client.query("INSERT INTO library_activity(user_id,study_date) VALUES($1,(now() AT TIME ZONE 'Asia/Dhaka')::date) ON CONFLICT DO NOTHING",[req.user!.id]);
     if(stage===4&&row.plan_id)await client.query("UPDATE study_plans SET status='completed' WHERE id=$1 AND user_id=$2",[row.plan_id,req.user!.id]);
     await client.query("COMMIT");res.json({stage,version:updated.rows[0].version});
@@ -108,19 +123,19 @@ router.post("/:id/feedback",async(req:AuthenticatedRequest,res,next)=>{
   try {
     const mockId=id.parse(req.params.id);
     const {skill,part}=z.object({skill:z.enum(["writing","speaking"]),part:z.number().int().min(0).max(2)}).parse(req.body);
-    const exam=await pool.query("SELECT module,kind,options,responses FROM full_mocks WHERE id=$1 AND user_id=$2 AND stage=4",[mockId,req.user!.id]);
+    const exam=await pool.query("SELECT edition,module,kind,options,responses FROM full_mocks WHERE id=$1 AND user_id=$2 AND stage=4",[mockId,req.user!.id]);
     if(!exam.rowCount){res.status(404).json({message:"Completed exam not found"});return;}
     const args=[mockId,skill,part];
     const existing=await pool.query("SELECT result FROM mock_feedback WHERE mock_id=$1 AND skill=$2 AND part=$3",args);
     if(existing.rowCount){res.json(existing.rows[0]);return;}
-    const group=groupsFor(skill==="writing"?2:3,exam.rows[0].module,exam.rows[0].kind,exam.rows[0].options)[part];
+    const group=groupsFor(skill==="writing"?2:3,exam.rows[0])[part];
     if(!group){res.status(400).json({message:"Unknown exam part"});return;}
     const provider=getAiProvider();
     let result;
     if(skill==="writing"){
       const response=exam.rows[0].responses[2]?.[part]?.trim();
       if(!response){res.status(400).json({message:"No writing response to evaluate."});return;}
-      result=await provider.evaluateWriting({prompt:group.text,category:group.title,response});
+      result=await provider.evaluateWriting({prompt:group.text+(group.visual?"\nData: "+JSON.stringify(group.visual):""),category:group.title,response});
     }else{
       const recording=await pool.query("SELECT mime,audio FROM mock_recordings WHERE mock_id=$1 AND part=$2",[mockId,part]);
       if(!recording.rowCount){res.status(400).json({message:"No recording to evaluate."});return;}

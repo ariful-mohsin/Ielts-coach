@@ -10,3 +10,5 @@ export function taskLink(task:LinkedTask){
   target.searchParams.set("task",task.id);
   return target.pathname+target.search;
 }
+const names:Record<string,string>={full_mock:"Full mock",vocabulary:"Vocabulary",grammar:"Grammar",listening:"Listening",reading:"Reading",writing:"Writing",speaking:"Speaking"};
+export const taskName=(type:string)=>names[type]??type.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase());
