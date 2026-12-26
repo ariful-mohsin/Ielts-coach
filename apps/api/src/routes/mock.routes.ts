@@ -1,7 +1,9 @@
 import {mkdtemp,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {getAiProvider} from "../services/ai/index.js";
+import {AiError,transcribe} from "../services/ai/index.js";
+import {checkSpeaking} from "../services/writing-check.js";
+import {adaptPlan} from "../services/roadmap-store.js";
 import { Router, raw } from "express";
 import { z } from "zod";
 import { pool } from "../db/pool.js";
@@ -65,10 +67,11 @@ router.get("/:id",async(req:AuthenticatedRequest,res,next)=>{
     if(!row){res.status(404).json({message:"Mock not found"});return;}
     const files=await pool.query("SELECT part FROM mock_recordings WHERE mock_id=$1 ORDER BY part",[row.id]);
     const feedback=await pool.query("SELECT skill,part,result FROM mock_feedback WHERE mock_id=$1 ORDER BY skill,part",[row.id]);
+    const checks=await pool.query("SELECT id,split_part(source_id,':',2)::int AS part,status,overall_band::float AS band FROM writing_checks WHERE user_id=$1 AND source='mock' AND source_id LIKE $2",[req.user!.id,row.id+":%"]);
     const {responses,...summary}=row;
     const done=row.stage===4;
     const review=done?[0,1].map(s=>responses[s]?mark(s,responses[s],row):[]):undefined;
-    res.json({...summary,title:describe(row),minutes:done?0:sectionMinutes(row.stage,row),feedback:feedback.rows,recordings:files.rows.map(r=>r.part),
+    res.json({...summary,title:describe(row),minutes:done?0:sectionMinutes(row.stage,row),feedback:feedback.rows,checks:checks.rows,recordings:files.rows.map(r=>r.part),
       groups:done?[]:groupsFor(row.stage,row),answers:responses[row.stage]??{},review,
       bands:review?.map((items,s)=>estimatedBand(s,items.filter(i=>i.correct).length,items.length)),
       sources:done?[0,1].map(s=>responses[s]?groupsFor(s,row).map(g=>({title:g.title,text:g.text})):[]):undefined,
@@ -96,7 +99,10 @@ router.put("/:id",async(req:AuthenticatedRequest,res,next)=>{
       WHERE id=$1 RETURNING version`,[row.id,JSON.stringify(responses),stage,data.advance,stage<4?sectionMinutes(stage,row):0]);
     if(data.advance)await client.query("INSERT INTO library_activity(user_id,study_date) VALUES($1,(now() AT TIME ZONE 'Asia/Dhaka')::date) ON CONFLICT DO NOTHING",[req.user!.id]);
     if(stage===4&&row.plan_id)await client.query("UPDATE study_plans SET status='completed' WHERE id=$1 AND user_id=$2",[row.plan_id,req.user!.id]);
-    await client.query("COMMIT");res.json({stage,version:updated.rows[0].version});
+    await client.query("COMMIT");
+    // The next days follow the new result. The learner's answers are safe even if this step fails.
+    if(stage===4)await adaptPlan(req.user!.id).catch(error=>console.error("Plan update failed",error));
+    res.json({stage,version:updated.rows[0].version});
   } catch(e){await client.query("ROLLBACK");next(e);}finally{client.release();}
 });
 router.put("/:id/recordings/:part",raw({type:"audio/*",limit:"25mb"}),async(req:AuthenticatedRequest,res,next)=>{
@@ -122,31 +128,23 @@ router.post("/:id/feedback",async(req:AuthenticatedRequest,res,next)=>{
   let temp:string|undefined;
   try {
     const mockId=id.parse(req.params.id);
-    const {skill,part}=z.object({skill:z.enum(["writing","speaking"]),part:z.number().int().min(0).max(2)}).parse(req.body);
+    const {part}=z.object({part:z.number().int().min(0).max(2)}).parse(req.body);
     const exam=await pool.query("SELECT edition,module,kind,options,responses FROM full_mocks WHERE id=$1 AND user_id=$2 AND stage=4",[mockId,req.user!.id]);
     if(!exam.rowCount){res.status(404).json({message:"Completed exam not found"});return;}
-    const args=[mockId,skill,part];
+    const args=[mockId,"speaking",part];
     const existing=await pool.query("SELECT result FROM mock_feedback WHERE mock_id=$1 AND skill=$2 AND part=$3",args);
     if(existing.rowCount){res.json(existing.rows[0]);return;}
-    const group=groupsFor(skill==="writing"?2:3,exam.rows[0])[part];
+    const group=groupsFor(3,exam.rows[0])[part];
     if(!group){res.status(400).json({message:"Unknown exam part"});return;}
-    const provider=getAiProvider();
-    let result;
-    if(skill==="writing"){
-      const response=exam.rows[0].responses[2]?.[part]?.trim();
-      if(!response){res.status(400).json({message:"No writing response to evaluate."});return;}
-      result=await provider.evaluateWriting({prompt:group.text+(group.visual?"\nData: "+JSON.stringify(group.visual):""),category:group.title,response});
-    }else{
-      const recording=await pool.query("SELECT mime,audio FROM mock_recordings WHERE mock_id=$1 AND part=$2",[mockId,part]);
-      if(!recording.rowCount){res.status(400).json({message:"No recording to evaluate."});return;}
-      temp=await mkdtemp(join(tmpdir(),"coach-recording-"));
-      const file=join(temp,"response."+recording.rows[0].mime.split("/")[1]);await writeFile(file,recording.rows[0].audio);
-      const transcript=await provider.transcribeAudio(file);
-      result={...(await provider.evaluateSpeaking({question:group.text,part:group.title,transcript})),transcript};
-    }
-    z.object({overall_band:z.number().min(0).max(9),feedback:z.object({improvements:z.array(z.string())})}).parse(result);
+    const recording=await pool.query("SELECT mime,audio FROM mock_recordings WHERE mock_id=$1 AND part=$2",[mockId,part]);
+    if(!recording.rowCount){res.status(400).json({message:"No recording to evaluate."});return;}
+    temp=await mkdtemp(join(tmpdir(),"coach-recording-"));
+    const file=join(temp,"response."+recording.rows[0].mime.split("/")[1]);await writeFile(file,recording.rows[0].audio);
+    const transcript=await transcribe(file);
+    const result={...await checkSpeaking({question:group.text,part:group.title,transcript}),transcript};
     await pool.query("INSERT INTO mock_feedback(mock_id,skill,part,result) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING",[...args,JSON.stringify(result)]);
     res.json({saved:true});
-  }catch(e){res.status(503).json({message:"Evaluation is unavailable. Your submission is saved. Retry after the language model and transcription services are available."});}finally{if(temp)await rm(temp,{recursive:true,force:true});}
+    adaptPlan(req.user!.id).catch(error=>console.error("Plan update failed",error));
+  }catch(e){if(e instanceof AiError||e instanceof z.ZodError)next(e);else{console.error(e);res.status(503).json({message:"Feedback is not available right now. Your recording is saved. Please try again later."});}}finally{if(temp)await rm(temp,{recursive:true,force:true});}
 });
 export default router;

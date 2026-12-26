@@ -130,7 +130,7 @@ export function FullExam(){
   if(error&&!exam)return <p role="alert" className="feature-notice error">{error} <button className="underline" onClick={()=>location.reload()}>Try again</button></p>;
   if(!params||!catalog)return <p role="status">Loading your test…</p>;
   if(!exam)return <Start params={params} catalog={catalog} history={history} onOpen={open}/>;
-  if(exam.stage===4)return <ExamResults exam={exam} typeNames={catalog.typeNames} busy={busy} error={error} onFeedback={(skill,part)=>act(async()=>{await api(url(exam.id)+"/feedback",{method:"POST",body:JSON.stringify({skill,part})});await open(exam.id);})}/>;
+  if(exam.stage===4)return <ExamResults exam={exam} typeNames={catalog.typeNames} busy={busy} error={error} onFeedback={part=>void act(async()=>{await api(url(exam.id)+"/feedback",{method:"POST",body:JSON.stringify({part})});await open(exam.id);})} onCheck={part=>void act(async()=>{const d=await api<{id:string}>("/api/writing-checks",{method:"POST",body:JSON.stringify({mockId:exam.id,part})});location.href="/dashboard/writing-checker?check="+d.id;})}/>;
 
   const single=["skill","part","custom"].includes(exam.kind),locked=remaining===0||busy,offset=exam.kind==="part"?exam.options.part??0:0;
   const group:Group|undefined=exam.groups[active],name=skills[exam.stage];

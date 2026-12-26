@@ -14,7 +14,7 @@ function Source({text,evidence}:{text:string;evidence?:string}){
     return <p key={i}>{at<0?p:<>{p.slice(0,at)}<mark ref={el=>{el?.scrollIntoView({block:"nearest"});}}>{evidence}</mark>{p.slice(at+evidence!.length)}</>}</p>;
   })}</>;
 }
-export function ExamResults({exam,typeNames,busy,error,onFeedback}:{exam:Exam;typeNames:Record<string,string>;busy:boolean;error:string;onFeedback:(skill:string,part:number)=>void}){
+export function ExamResults({exam,typeNames,busy,error,onFeedback,onCheck}:{exam:Exam;typeNames:Record<string,string>;busy:boolean;error:string;onFeedback:(part:number)=>void;onCheck:(part:number)=>void}){
   const review=exam.review??[],available=[0,1].filter(s=>review[s]?.length);
   const [skill,setSkill]=useState(available[0]??0),[part,setPart]=useState(0),[filter,setFilter]=useState("all"),[picked,setPicked]=useState<number|null>(null);
   const items=review[skill]??[],inPart=items.filter(i=>i.part===part),shown=inPart.filter(i=>filter==="all"||(filter==="correct")===i.correct);
@@ -26,9 +26,10 @@ export function ExamResults({exam,typeNames,busy,error,onFeedback}:{exam:Exam;ty
   const wordsHere=available.length?exam.vocabulary?.filter(v=>v.words.length&&exam.sources?.[skill]?.[v.part]?.title===v.title&&v.part===part)[0]:undefined;
   const feedback=(name:string,index:number)=>{
     const current=exam.feedback.find(f=>f.skill===name&&f.part===index);
-    if(current)return <div className="exam-feedback"><b>Estimated band {current.result.overall_band}</b>{current.result.transcript&&<p>“{current.result.transcript}”</p>}<ul>{current.result.feedback.improvements.map((line,i)=><li key={i}>{line}</li>)}</ul></div>;
-    return <button disabled={busy} className="workspace-button" onClick={()=>onFeedback(name,index)}>{busy?"Checking…":"Get AI feedback"}</button>;
+    if(current)return <div className="exam-feedback"><b>Estimated band {current.result.overall_band}</b>{name==="speaking"&&<p>For fluency, vocabulary and grammar, judged from the words in your recording. Pronunciation is not marked.</p>}{current.result.transcript&&<p>“{current.result.transcript}”</p>}<ul>{current.result.feedback.improvements.map((line,i)=><li key={i}>{line}</li>)}</ul></div>;
+    return <button disabled={busy} className="workspace-button" onClick={()=>onFeedback(index)}>{busy?"Listening to your recording…":"Get AI feedback"}</button>;
   };
+  const writingCheck=(index:number)=>{const c=exam.checks?.find(x=>x.part===index);return c?<a className="workspace-primary-button" href={"/dashboard/writing-checker?check="+c.id}>{c.status==="completed"?`Band ${c.band?.toFixed(1)} · Open feedback`:"Open your writing check"} →</a>:<button disabled={busy} className="workspace-primary-button" onClick={()=>onCheck(index)}>{busy?"Saving…":"Check my writing with AI"}</button>;};
   return <section className="feature-page exam-results"><header className="tool-header"><a className="dashboard-text-link" href="/dashboard/my-reports">← My reports</a><h1>Your results</h1><p>{exam.title}{exam.completedAt?" · "+new Date(exam.completedAt).toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}):""}</p></header>
     {error&&<p role="alert" className="feature-notice error">{error}</p>}
     <div className="exam-scores">{available.map(s=>{const list=review[s],band=exam.bands?.[s]??null;return <article className="workspace-panel" key={s}><h2>{names[s]}</h2><div className="exam-band">{band!==null?<><strong>{band.toFixed(1)}</strong><span>estimated band<br/>{count(list)} of {list.length} correct</span></>:<><strong>{count(list)}<small>/{list.length}</small></strong><span>correct answers{list.length===40&&<><br/>Too few to estimate a band</>}</span></>}</div>
@@ -44,7 +45,7 @@ export function ExamResults({exam,typeNames,busy,error,onFeedback}:{exam:Exam;ty
         {source&&<article tabIndex={0}><h3>{source.title}</h3><p className="exam-hint">Choose a question to see where the answer is.</p>{skill===0?<ExamAudio transcript={source.text} follow evidence={chosen?.evidence}/>:<Source text={source.text} evidence={chosen?.evidence}/>}</article>}</div>
       {wordsHere&&<Words words={wordsHere.words}/>}
       <a className="dashboard-text-link" href="/dashboard/support">Report a problem with a question</a></section>}
-    {exam.writing&&<section className="workspace-panel"><h2>Your writing</h2>{exam.writing.map((w,i)=><details key={i} open={exam.writing!.length===1}><summary>{exam.kind==="custom"?"Your prompt":partName(2,i+offset)} · {w.answer.trim().split(/\s+/).filter(Boolean).length} words</summary><p>{w.prompt}</p>{w.visual&&<TaskVisual visual={w.visual}/>}<p className="exam-written">{w.answer||"No answer"}</p>{w.answer.trim()&&feedback("writing",i)}</details>)}</section>}
+    {exam.writing&&<section className="workspace-panel"><h2>Your writing</h2>{exam.writing.map((w,i)=><details key={i} open={exam.writing!.length===1}><summary>{exam.kind==="custom"?"Your prompt":partName(2,i+offset)} · {w.answer.trim().split(/\s+/).filter(Boolean).length} words</summary><p>{w.prompt}</p>{w.visual&&<TaskVisual visual={w.visual}/>}<p className="exam-written">{w.answer||"No answer"}</p>{w.answer.trim()&&<>{exam.feedback.some(f=>f.skill==="writing"&&f.part===i)&&feedback("writing",i)}{writingCheck(i)}</>}</details>)}</section>}
     {exam.speaking&&<section className="workspace-panel"><h2>Your speaking</h2>{exam.speaking.map((g,i)=>exam.recordings.includes(i)&&<details key={i} open><summary>{g.title}</summary><p>{g.text}</p><audio controls src={apiBase+"/api/mocks/"+exam.id+"/recordings/"+i}/>{feedback("speaking",i)}</details>)}</section>}
     <p className="exam-hint">Bands are practice estimates from the usual conversion of marks out of 40. They are not official IELTS scores.</p></section>;
 }

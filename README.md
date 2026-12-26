@@ -2,7 +2,7 @@
 
 IELTS AI Coach — personalized IELTS preparation.
 
-The redesigned workspace includes a free content library with 11 modules and 294 YouTube lesson entries, Bengali study notes, saved learner progress, private notes, and the full navigation menu. Run all database migrations before starting the updated API. Local AI features require Ollama; live AI calls, paid checkout, and referral payouts are not enabled.
+The redesigned workspace includes a free content library with 11 modules and 294 YouTube lesson entries, Bengali study notes, saved learner progress, private notes, and the full navigation menu. Run all database migrations before starting the updated API. AI features need a service, described below; live AI calls, paid checkout, and referral payouts are not enabled.
 
 Phase 1 provides the secure foundation: JWT authentication, student profile onboarding, and a responsive student dashboard. Phase 2 adds the IELTS practice data model and student flows for Listening, Reading, Writing, and Speaking.
 
@@ -28,9 +28,9 @@ For a ready-to-explore local installation, run `npm run db:seed` after migration
 
 ## Free-first AI setup
 
-No paid API is required. The default `AI_PROVIDER=local` targets an Ollama-compatible local model at `http://localhost:11434`; install Ollama and run `ollama pull llama3.2` to enable text evaluation. For local speech-to-text, point `LOCAL_TRANSCRIPTION_URL` at a Whisper-compatible transcription service. Students can use every non-AI practice feature without either service.
+AI writing checks, the rewriter, the tutor and speaking feedback use one service, chosen with `AI_PROVIDER`: `gemini` (default), `anthropic`, `openai` or `local` (Ollama). For Gemini, create a free key in [Google AI Studio](https://aistudio.google.com/apikey) and set `GEMINI_API_KEY`. Models in `GEMINI_MODELS` are tried in order when one reaches its limit. Without a service, the site says that AI is off and everything else works.
 
-`AI_PROVIDER=openai` remains optional for deployments that choose to configure an OpenAI key; it is never required for the platform to operate.
+Before real learners join, choose the AI service again. On the free Gemini tier Google may use submitted text to improve its products and people may read it, its terms do not allow apps likely to be used by under-18s, and users in the EEA, the UK or Switzerland need the paid service.
 
 ## Roles
 
@@ -60,7 +60,7 @@ Uploaded audio is stored in `apps/api/uploads` for local development. Use object
 
 ## AI evaluation (Phase 3)
 
-Set `OPENAI_API_KEY` and, optionally, the model variables in `.env`. The provider adapter is isolated in `apps/api/src/services/ai`, so another provider can be added without changing evaluation routes.
+Set the key for your service in `.env`; `.env.example` lists them. Providers live in `apps/api/src/services/ai/providers.ts`.
 
 - `POST /api/evaluations/writing/attempts/:attemptId` evaluates a saved writing response.
 - `POST /api/evaluations/speaking/attempts/:attemptId` transcribes its stored audio, then evaluates the response.
@@ -81,7 +81,7 @@ Student pages: `/coach` and `/vocabulary`.
 
 ## Quality and deployment
 
-Run `RUN_E2E=true npm run test:e2e` against a dedicated, migrated and seeded staging database after starting the API. Add `RUN_AI_E2E=true` only when a configured local or optional AI provider is available. See [deployment documentation](docs/DEPLOYMENT.md) for the web/API/database launch order.
+Run `RUN_E2E=true npm run test:e2e` against a dedicated, migrated and seeded staging database after starting the API. `tests/coach-brain.test.ts` checks the AI features against a stand-in service; its header says how to start the API. See [deployment documentation](docs/DEPLOYMENT.md) for the web/API/database launch order.
 
 ## Beta and content operations
 

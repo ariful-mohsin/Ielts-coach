@@ -14,7 +14,7 @@ test("study plan opens exact exercises, ticks them off and feeds the score path"
   assert.equal((await request("/api/coach/onboarding","PUT",{currentLevel:5.5,targetBand:7,examDate:addDays(today,60),dailyStudyMinutes:90,weakSkills:["reading"]})).status,200);
   assert.ok((await request("/api/coach/plan/roadmap","POST",{})).status<300);
   const before=(await request("/api/coach/plan/insight")).body;
-  assert.equal(before.estimate,5.5);assert.equal(before.goal.achievable,false);assert.equal(before.daysAway,0);assert.ok(before.focus.length);
+  assert.equal(before.estimate,5.5);assert.equal(before.goal.achievable,false);assert.equal(before.daysAway,0);assert.ok(before.steps.length);
   const tasks=(await request("/api/coach/plan/roadmap")).body.tasks as any[];
   const task=tasks.find(t=>t.href?.startsWith("/dashboard/full-exam?mode=part"));assert.ok(task);
   assert.ok(!tasks.some(t=>t.href?.startsWith("/practice/")&&t.duration>=20));

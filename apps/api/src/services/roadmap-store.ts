@@ -1,8 +1,11 @@
 import {pool} from "../db/pool.js";
 import {studyDate} from "./daily-plan.js";
+import {learnerRecord} from "./learner-record.js";
+import {planBasis,planChange,type PlanBasis} from "./next-steps.js";
 import {buildRoadmapDay,roadmapDates} from "./roadmap.js";
 export const roadmapTaskSelect=`id,TO_CHAR(date,'YYYY-MM-DD') AS date,task_type AS "taskType",task_description AS "taskDescription",duration,status,priority,task_title AS title,resource_path AS href,task_reason AS reason,phase`;
 export async function generateRoadmap(userId:string, preferences?:{weekdays:number[];hour:number}, replan=false){
+  const record=await learnerRecord(userId),basis=planBasis(record);
   const client=await pool.connect();
   try{
     await client.query("BEGIN");
@@ -19,16 +22,23 @@ export async function generateRoadmap(userId:string, preferences?:{weekdays:numb
       AND NOT EXISTS(SELECT 1 FROM study_plans o WHERE o.user_id=$1 AND o.date=s.date AND o.status<>'pending') AND NOT EXISTS(SELECT 1 FROM full_mocks m WHERE m.plan_id=s.id)`,[userId,today]);
     const existing=await client.query(`SELECT DISTINCT TO_CHAR(date,'YYYY-MM-DD') AS date FROM study_plans WHERE user_id=$1 AND date>=$2 AND date<$3`,[userId,today,profile.examDate]);
     const present=new Set(existing.rows.map(r=>r.date));
-    const results=await client.query("SELECT 'writing' skill,AVG(overall_band) score FROM writing_evaluations e JOIN writing_attempts a ON a.id=e.attempt_id WHERE a.user_id=$1 UNION ALL SELECT 'speaking',AVG(overall_band) FROM speaking_evaluations e JOIN speaking_attempts a ON a.id=e.attempt_id WHERE a.user_id=$1",[userId]);
-    const scores=Object.fromEntries(results.rows.filter(r=>r.score!==null).map(r=>[r.skill,Number(r.score)]));
     // Count from the first day, so an update later on does not restart the foundation phase.
     const elapsed=profile.start&&profile.start<today?Math.round((Date.parse(today)-Date.parse(profile.start))/86400000):0;
-    const tasks=dates.flatMap((date,i)=>present.has(date)||!profile.weekdays.includes(new Date(date+"T12:00:00Z").getUTCDay())?[]:buildRoadmapDay(Number(profile.minutes),profile.weakSkills??[],elapsed+i,elapsed+dates.length,scores).map(task=>({...task,date})));
+    const tasks=dates.flatMap((date,i)=>present.has(date)||!profile.weekdays.includes(new Date(date+"T12:00:00Z").getUTCDay())?[]:buildRoadmapDay(Number(profile.minutes),profile.weakSkills??[],elapsed+i,elapsed+dates.length,{},basis,record.done).map(task=>({...task,date})));
     if(tasks.length)await client.query(`INSERT INTO study_plans(user_id,date,task_type,task_description,duration,priority,task_title,resource_path,task_reason,phase) SELECT $1,x.date::date,x.type,x.description,x.duration,x.priority,x.title,x.href,x.reason,x.phase FROM jsonb_to_recordset($2::jsonb) AS x(date text,type text,description text,duration smallint,priority smallint,title text,href text,reason text,phase text)`,[userId,JSON.stringify(tasks)]);
-    await client.query("UPDATE profiles SET roadmap_started_on=COALESCE(roadmap_started_on,(SELECT MIN(date) FROM study_plans WHERE user_id=$1 AND date<=$2::date),$2::date),roadmap_ends_on=$3::date-1 WHERE user_id=$1",[userId,today,profile.examDate]);
+    await client.query("UPDATE profiles SET roadmap_started_on=COALESCE(roadmap_started_on,(SELECT MIN(date) FROM study_plans WHERE user_id=$1 AND date<=$2::date),$2::date),roadmap_ends_on=$3::date-1,plan_basis=$4 WHERE user_id=$1",[userId,today,profile.examDate,JSON.stringify(basis)]);
     await client.query("COMMIT");
     return {addedTasks:tasks.length,days:dates.length,endDate:dates.at(-1),preservedDays:present.size};
   }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+}
+/** Reschedules upcoming untouched days when a new result changes what the learner needs most. */
+export async function adaptPlan(userId:string){
+  const {rows:[p]}=await pool.query(`SELECT plan_basis AS basis,roadmap_started_on IS NOT NULL AND exam_date>$2::date AS active FROM profiles WHERE user_id=$1`,[userId,studyDate()]);
+  if(!p?.active)return;
+  const lines=planChange(p.basis as PlanBasis|null,planBasis(await learnerRecord(userId)));
+  if(!lines.length)return;
+  await generateRoadmap(userId,undefined,true);
+  await pool.query("UPDATE profiles SET plan_change=$2 WHERE user_id=$1",[userId,JSON.stringify({date:studyDate(),lines})]);
 }
 export async function getRoadmap(userId:string){
   const {rows:[profile]}=await pool.query(`SELECT study_weekdays AS weekdays,study_hour AS hour,current_level::double precision AS "currentLevel",target_band::double precision AS "targetBand",TO_CHAR(exam_date,'YYYY-MM-DD') AS "examDate",daily_study_minutes AS "dailyStudyMinutes",TO_CHAR(roadmap_started_on,'YYYY-MM-DD') AS "startDate",TO_CHAR(roadmap_ends_on,'YYYY-MM-DD') AS "endDate",weak_skills AS "weakSkills",onboarding_completed AS complete FROM profiles WHERE user_id=$1`,[userId]);

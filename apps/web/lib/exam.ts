@@ -10,6 +10,7 @@ export type Group={title:string;text:string;visual?:Visual;prompts:string[];bloc
 export type Marked={number:number;part:number;group:string;type:string;prompt:string;key:string;answer:string;correct:boolean;evidence:string};
 export type Exam=Attempt&{deadline:string;version:number;minutes:number;groups:Group[];answers:Record<string,string>;recordings:number[];
   feedback:{skill:string;part:number;result:{overall_band:number;transcript?:string;feedback:{improvements:string[]}}}[];
+  checks?:{id:string;part:number;status:string;band:number|null}[];
   review?:Marked[][];bands?:(number|null)[];sources?:{title:string;text:string}[][];vocabulary?:{part:number;title:string;words:{word:string;meaning:string;bengali:string}[]}[];
   writing?:{prompt:string;visual?:Visual;answer:string}[];speaking?:{title:string;text:string}[]};
 const roman=["i","ii","iii","iv","v","vi","vii","viii","ix","x"];

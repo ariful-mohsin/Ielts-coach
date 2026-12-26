@@ -4,6 +4,7 @@ import "./workspace.css";
 import "./library.css";
 import "./features.css";
 import "./exam.css";
+import "./coach.css";
 import type { Metadata } from "next";
 import { PwaRegister } from "../components/pwa-register";
 export const metadata: Metadata = { title: "IELTS AI Coach", description: "Your personalized path to IELTS confidence", manifest: "/manifest.webmanifest", appleWebApp: { capable: true, title: "IELTS Coach" } };

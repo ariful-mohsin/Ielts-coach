@@ -1,8 +1,9 @@
 "use client";
 import {useState} from "react";
+import type {Step} from "./next-steps";
 export type Insight={today:string;daysAway:number;missed:number;skills:{skill:string;latest:{date:string;band:number;source:string}|null}[];start:number|null;estimate:number|null;estimateSource:string;target:number|null;examDate:string|null;began:string;mocksBegin:string|null;points:{date:string;band:number}[];
   goal:{studyDays:number;available:number;needed:number;projected:number;achievable:boolean;options:{minutesPerDay:number|null;examDate:string|null;target:number|null}|null}|null;
-  focus:{kind:string;skillName:string;typeName:string;right?:number;total?:number;href:string}[];hoursPerBand:number};
+  steps:Step[];change:{date:string;lines:string[]}|null;hoursPerBand:number};
 export const longDate=(d:string)=>new Date(d+"T12:00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric",timeZone:"UTC"});
 const shortDate=(d:string)=>new Date(d+"T12:00:00Z").toLocaleDateString("en-GB",{day:"numeric",month:"short",timeZone:"UTC"});
 const time=(d:string)=>Date.parse(d+"T12:00:00Z");
